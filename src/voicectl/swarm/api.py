@@ -6,6 +6,7 @@ siblings, a phone, an iPhone Shortcut). It is a thin skin over the hub; it holds
   GET  /api/health
   GET  /api/computers                         who is online and what they are doing
   POST /api/jobs        {text, computer?, computers?}  start a task (the planner picks unless you name one computer, or a list of them)
+  GET  /api/jobs[?state=running]              recent jobs
   GET  /api/jobs/{id}                         the job as it stands
   GET  /api/jobs/{id}/wait?timeout=30[&after=N]  wait for it to finish, to need approval, or (with after) for more than N of its
                                               parts to finish; then return it
@@ -62,6 +63,11 @@ def build_app(hub) -> web.Application:
         job = await hub.submit(text, chosen, source=str(request.headers.get("X-Swarm-Source", "ui")))
         return web.json_response(job.public(), status=201)
 
+    async def list_jobs(request: web.Request):
+        state = request.query.get("state", "")
+        jobs = [j.public() for j in hub.jobs.values() if not state or j.state == state]
+        return web.json_response(sorted(jobs, key=lambda j: j["started"])[-20:])
+
     async def get_job(request: web.Request):
         job = hub.jobs.get(request.match_info["id"])
         return web.json_response(job.public()) if job else web.json_response({"error": "no such job"}, status=404)
@@ -105,7 +111,7 @@ def build_app(hub) -> web.Application:
         return resp
 
     app = web.Application(middlewares=[guard], client_max_size=25 * 1024 * 1024)
-    app.add_routes([web.get("/api/health", health), web.get("/api/computers", computers), web.post("/api/jobs", create_job),
+    app.add_routes([web.get("/api/health", health), web.get("/api/computers", computers), web.post("/api/jobs", create_job), web.get("/api/jobs", list_jobs),
                     web.get("/api/jobs/{id}", get_job), web.get("/api/jobs/{id}/wait", wait_job), web.post("/api/jobs/{id}/cancel", cancel_job),
                     web.post("/api/subs/{id}/approve", approve), web.get("/api/events", events)])
     return app

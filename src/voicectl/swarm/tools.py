@@ -71,13 +71,6 @@ def build_swarm_tools(base: str, token: str, bus=None, max_wait_s: float = 300.0
         while waited < max_wait_s:
             job = await call("GET", f"/api/jobs/{job['id']}/wait?timeout=20&after={reported.get(job['id'], 0)}")
             waited += 20
-            if bus is not None:                                        # show the other computers' progress on this Mac's widget too
-                for s in job.get("subs", []):
-                    for st in s.get("steps", []):
-                        key = f"{s['id']}:{st['text']}"
-                        if st["text"] and key not in seen:
-                            seen.add(key)
-                            bus.publish("step", text=f"{s['node']}: {st['text']}", done=bool(st.get("done")), failed=bool(st.get("failed")))
             asking = [s for s in job.get("subs", []) if s.get("approval")]
             if asking:
                 s = asking[0]

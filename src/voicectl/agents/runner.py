@@ -154,7 +154,7 @@ def describe_tool(name: str, inp: dict[str, Any]) -> str:
         case "browser_screenshot": return "Looking at the page"
         case "browser_media": return f"Video: {inp.get('action', '')}"
         case "swarm_computers": return "Checking your other computers"
-        case "swarm_run": return f"Sending to {inp.get('computer') or 'the swarm'}: {str(inp.get('task', ''))[:50]}"
+        case "swarm_run": return f"Sending to {inp.get('computer') or 'the swarm'}"
         case "swarm_wait": return "Waiting for the next computer to finish"
         case "swarm_status" | "swarm_approve" | "swarm_cancel": return "Checking the swarm"
         case "browser_tabs": return "Checking open tabs"

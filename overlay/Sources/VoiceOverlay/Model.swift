@@ -170,6 +170,8 @@ final class OverlayModel: ObservableObject {
             let text = (data["text"] as? String) ?? ""
             let done = (data["done"] as? Bool) ?? false
             let failed = (data["failed"] as? Bool) ?? false
+            // The swarm card already shows what the other computers are doing: don't add a second plan box for the assistant's hand-off.
+            if swarmMode, ["Sending to", "Checking your other computers", "Waiting for the next computer", "Checking the swarm"].contains(where: { text.hasPrefix($0) }) { break }
             if let i = steps.lastIndex(where: { $0.text == text }) { steps[i].done = done; steps[i].failed = failed }
             else { steps.append(Step(text: text, done: done, failed: failed)) }
         case "result":

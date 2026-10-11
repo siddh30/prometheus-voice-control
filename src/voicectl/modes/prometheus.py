@@ -339,6 +339,7 @@ class PrometheusMode(ConversationMode):
                 asyncio.create_task(self.ctx.speaker.speak("Okay." if answer else "Okay, I won't."))
             return True
         if self._busy() and STOP.match(normalize(text)):
+            asyncio.create_task(self._cancel_swarm_work())          # "stop" ends the work on the other computers too, not only the talking
             self._cut_off()                            # cancels the turn; its handler interrupts the agent
             self._start_turn(None, ack="Okay, stopped.")
             return True
@@ -430,6 +431,19 @@ class PrometheusMode(ConversationMode):
             await self.ctx.speaker.speak_many(one(), show=True)                              # the one final answer
         return result
 
+    async def _cancel_swarm_work(self) -> None:
+        if not self.swarm_on():
+            return
+        from voicectl.swarm.client import HubClient
+        from voicectl.swarm.tools import api_base
+        from voicectl.swarm.wiring import swarm_token
+        client = HubClient(api_base(self.ctx.config), swarm_token(), "voice")
+        try:
+            for j in await client.call("GET", "/api/jobs?state=running", timeout=3):
+                await client.call("POST", f"/api/jobs/{j['id']}/cancel", timeout=3)
+        except Exception as e:
+            log.info("couldn't cancel the swarm work: %s", e)
+
     async def dispatch_manual(self, session, text: str, where: str) -> None:
         """F9 in Swarm mode: the words are transcribed and the user chose where they go. A computer (or Auto) hands the request to the assistant, which
         works on it there (agent mode starts); "__here__" types it at the cursor like plain dictation; "__cancel__" drops it."""
@@ -458,14 +472,22 @@ class PrometheusMode(ConversationMode):
         here = (self.ctx.config.get("swarm.name", "") or "").strip().lower()
         others = [f"{r['name']} ({r['status']})" for r in rows if r.get("online", True) and r["name"].lower() != here]
         picked = list(self.ctx.shared.get("swarm_targets") or [])
+        running = ""
+        try:
+            jobs = await HubClient(api_base(self.ctx.config), swarm_token(), "voice").call("GET", "/api/jobs?state=running", timeout=2)
+            if jobs:
+                running = " Still running on the swarm (you were interrupted, the work was NOT cancelled): " + "; ".join(
+                    f"job {j['id']} on {', '.join(s['node'] for s in j['subs'])}" for j in jobs[:3]) + ". Follow it with swarm_wait, don't start it again."
+        except Exception:
+            pass
         if not others:
             return "\n<SwarmMode>Swarm mode is on, but no other computer is online right now: do the work on this computer.</SwarmMode>"
         if picked:
             return (f"\n<SwarmMode>Swarm mode is on. The user picked these computers for this request: {', '.join(picked)}. Send the work there with "
-                    f"swarm_run(computer=\"{', '.join(picked)}\") and report results as they arrive; do not do it on this computer.</SwarmMode>")
+                    f"swarm_run(computer=\"{', '.join(picked)}\") and report results as they arrive; do not do it on this computer.{running}</SwarmMode>")
         return (f"\n<SwarmMode>Swarm mode is on. Besides this computer you can use: {', '.join(others)}. They run in parallel. Do small things here; "
                 f"send work that belongs on another computer, or that splits into parts, with swarm_run (say each result as it arrives), "
-                f"otherwise just do it as usual.</SwarmMode>")
+                f"otherwise just do it as usual.{running}</SwarmMode>")
 
     # ---- one utterance ----
     async def respond(self, text: str) -> str:

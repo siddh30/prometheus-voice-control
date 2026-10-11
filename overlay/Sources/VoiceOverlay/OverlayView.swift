@@ -98,7 +98,7 @@ struct OverlayView: View {
         }
         .padding(.horizontal, 22).padding(.vertical, model.isActive ? 16 : 10)
         .frame(minWidth: model.isActive ? model.cardWidth : nil)
-        .fixedSize(horizontal: true, vertical: false)                  // the card is as wide as its widest row needs, never squeezed
+        .fixedSize(horizontal: true, vertical: true)                    // as wide AND as tall as its content needs: it can never be squeezed into overlapping text
         .background(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color(red: 0.08, green: 0.09, blue: 0.10).opacity(0.96))     // near-solid (no live blur: blurring what is behind an animating window every frame loads the whole desktop)

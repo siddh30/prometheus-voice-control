@@ -99,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         place(size: CGSize(width: 260, height: 60))       // until the widget reports its real size
         // The window follows the widget's real size. SwiftUI's own size report proved unreliable inside this window (it said 0 x 0), so the
         // hosting view is asked directly whenever anything changes, and once a second as a safety net.
-        fitWatch = model.objectWillChange.merge(with: model.swarm.objectWillChange).debounce(for: .milliseconds(60), scheduler: RunLoop.main)
+        fitWatch = model.objectWillChange.merge(with: model.swarm.objectWillChange).debounce(for: .milliseconds(25), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.refit() }
         fitTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refit() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.refit() }
@@ -144,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if abs(size.width - current.width) < 2 && abs(size.height - current.height) < 2 { return }
         pendingSize = size
         sizeTimer?.invalidate()
-        sizeTimer = Timer.scheduledTimer(withTimeInterval: 0.07, repeats: false) { [weak self] _ in
+        sizeTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { if let s = self?.pendingSize { self?.pendingSize = nil; self?.place(size: s) } }
         }
     }
