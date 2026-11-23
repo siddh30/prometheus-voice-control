@@ -10,6 +10,13 @@ enum Paster {
         set { UserDefaults.standard.set(newValue, forKey: citrixKey) }
     }
 
+    /// Milliseconds between key events in Citrix mode. Too fast and the remote session swaps neighbouring letters.
+    /// Raise it if text still scrambles:  defaults write <bundle id> citrixKeyDelayMs -int 40
+    static var keyDelayMs: Int {
+        let v = UserDefaults.standard.integer(forKey: "citrixKeyDelayMs")
+        return v > 0 ? v : 25
+    }
+
     private static let typingQueue = DispatchQueue(label: "voicectl.typing")
 
     static func paste(_ text: String, restore: Bool = true) {
@@ -52,6 +59,7 @@ enum Paster {
     private static func typeKeys(_ text: String) {
         typingQueue.async {
             let src = CGEventSource(stateID: .hidSystemState)
+            let gap = useconds_t(keyDelayMs * 1000)
             func post(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
                 let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
                 e?.flags = flags
@@ -64,10 +72,10 @@ enum Paster {
                 else if ch.isUppercase, ch.isASCII { base = Character(ch.lowercased()); shift = true }
                 let flags: CGEventFlags = shift ? .maskShift : []
                 if let code = codes[base] {
-                    if shift { post(56, true, .maskShift); usleep(8_000) }   // 56 = left Shift
-                    post(code, true, flags); usleep(8_000)
-                    post(code, false, flags); usleep(8_000)
-                    if shift { post(56, false, []); usleep(8_000) }
+                    if shift { post(56, true, .maskShift); usleep(gap) }   // 56 = left Shift
+                    post(code, true, flags); usleep(gap)
+                    post(code, false, flags); usleep(gap)
+                    if shift { post(56, false, []); usleep(gap) }
                 } else {                                       // not on a US keyboard (accents, symbols): send it as text
                     for down in [true, false] {
                         let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
@@ -75,7 +83,7 @@ enum Paster {
                         e?.flags = []
                         e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
                         e?.post(tap: .cghidEventTap)
-                        usleep(8_000)
+                        usleep(gap)
                     }
                 }
             }
