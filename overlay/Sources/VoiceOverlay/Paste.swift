@@ -14,7 +14,7 @@ enum Paster {
     /// Raise it if text still scrambles:  defaults write <bundle id> citrixKeyDelayMs -int 40
     static var keyDelayMs: Int {
         let v = UserDefaults.standard.integer(forKey: "citrixKeyDelayMs")
-        return v > 0 ? v : 25
+        return v > 0 ? v : 40
     }
 
     private static let typingQueue = DispatchQueue(label: "voicectl.typing")
