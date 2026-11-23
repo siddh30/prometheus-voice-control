@@ -47,26 +47,36 @@ enum Paster {
         "{": "[", "}": "]", "|": "\\", ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/", "~": "`",
     ]
 
+    /// A remote-desktop client reads raw key events, so a Shift flag on the letter is not enough: press the real Shift key
+    /// around the character, and pace the keys so the remote side keeps them in order.
     private static func typeKeys(_ text: String) {
         typingQueue.async {
             let src = CGEventSource(stateID: .hidSystemState)
+            func post(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
+                let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
+                e?.flags = flags
+                e?.post(tap: .cghidEventTap)
+            }
             for ch in text {
-                var flags: CGEventFlags = []
+                var shift = false
                 var base = ch
-                if let s = shifted[ch] { base = s; flags = .maskShift }
-                else if ch.isUppercase, ch.isASCII { base = Character(ch.lowercased()); flags = .maskShift }
-                for down in [true, false] {
-                    let e: CGEvent?
-                    if let code = codes[base] {
-                        e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
-                        e?.flags = flags
-                    } else {                                   // not on a US keyboard (accents, symbols): send it as text
-                        e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
+                if let s = shifted[ch] { base = s; shift = true }
+                else if ch.isUppercase, ch.isASCII { base = Character(ch.lowercased()); shift = true }
+                let flags: CGEventFlags = shift ? .maskShift : []
+                if let code = codes[base] {
+                    if shift { post(56, true, .maskShift); usleep(8_000) }   // 56 = left Shift
+                    post(code, true, flags); usleep(8_000)
+                    post(code, false, flags); usleep(8_000)
+                    if shift { post(56, false, []); usleep(8_000) }
+                } else {                                       // not on a US keyboard (accents, symbols): send it as text
+                    for down in [true, false] {
+                        let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
                         var u = Array(String(ch).utf16)
+                        e?.flags = []
                         e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
+                        e?.post(tap: .cghidEventTap)
+                        usleep(8_000)
                     }
-                    e?.post(tap: .cghidEventTap)
-                    usleep(4_000)
                 }
             }
         }
