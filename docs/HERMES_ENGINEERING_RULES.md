@@ -59,6 +59,25 @@ The failures below are real examples of mistakes to avoid, not hypotheticals.
 - Recommend one option, do not list a survey of options.
 - When something fails, say what failed, what you tried and what is still unknown. Do not hide it.
 
+## 10. Verify your own tooling and instructions (added after round 3 review)
+- **A check script must fail when a check fails.** Make the exit code reflect real results: have test scripts call
+  `sys.exit(1)` on failure, and have `check.sh` stop on a failing step (`set -e`, or check each command's status).
+  Never print "ALL CHECKS PASSED" without proving it can go red: break something on purpose and confirm the script fails.
+  (Real failure: a check script reported all checks passed while a test printed 3/4, because the test always exited 0.)
+- **Run the exact commands you give the user** in a clean shell before you send them. Include import paths, working
+  directory and environment variables. (Real failure: a pasted one-liner failed with "No module named ..." until
+  the source folder was added to `PYTHONPATH`.)
+- **Design for unattended runs.** A step that needs a human click (permission dialogs, "Allow" prompts, interactive
+  logins) cannot run in tests or in the background. Prefer an option that needs no prompt (a dedicated profile, a
+  separate headless browser, a token) and look for existing code in the repo that already provides it before
+  choosing the prompt-based one. (Real failure: the default drove the user's own Chrome and failed whenever the
+  "Allow remote debugging?" dialog went unanswered, while a no-prompt backend already existed in the repo.)
+- **Fake-backend tests are necessary, not sufficient.** Passing unit tests with fakes does not show the real
+  integration works. Also run one small end-to-end check against the real thing (a real page, a real server) and
+  report it separately.
+- **Report partial results exactly.** If a check was skipped, failed or only partly counted (for example a span was
+  "created" but the export was refused), say so; do not count it as a pass.
+
 ## 9. Pre-push checklist (copy into your reply)
 - [ ] Every import verified against the installed package
 - [ ] Every external name or value read from the real system
@@ -68,3 +87,6 @@ The failures below are real examples of mistakes to avoid, not hypotheticals.
 - [ ] Untested parts listed explicitly
 - [ ] Lockfile committed, scripts executable, correct branch
 - [ ] No secrets or personal data in the diff
+- [ ] Check script proven able to fail; commands given to the user were run in a clean shell
+- [ ] At least one real end-to-end check run, reported separately from fake-backend tests
+- [ ] Nothing in the unattended path needs a human click
