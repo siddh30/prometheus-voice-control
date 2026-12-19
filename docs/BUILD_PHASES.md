@@ -10,6 +10,53 @@ This document outlines the build phases for implementing the browser agent using
 
 ---
 
+## Who can do what: Hermes (Spark) vs the Mac
+
+Checked on 2026-12-19. The Spark is Linux aarch64 with no display (`DISPLAY` unset), a project venv, the vLLM server on
+`localhost:8000`, no system Chrome or Chromium, no Playwright browsers installed, and Phoenix not running. The Mac has
+Chrome, Playwright Chromium, a display, macOS permissions and Xcode.
+
+### Hermes can do on the Spark
+| Task | Notes |
+|---|---|
+| Write and edit code, docs, tests | Commit locally; follow `docs/HERMES_ENGINEERING_RULES.md` |
+| `py_compile`, import every module, `pytest` with fake backends | All 50 Phase 4 tests are of this kind |
+| LiteLLM and ADK calls straight to vLLM (no tunnel needed) | Tool-calling and prompt tests for Qwen |
+| Slot router, route matcher, safety gate, page reader on saved text | Pure Python |
+| Build the evaluation set and measure Qwen (thinking off and `high`) | Task definitions, scoring, runner |
+| Headless Chromium for the evaluation set on public pages | **Proposal, untested:** needs `playwright install chromium` on aarch64 first |
+| Phoenix on the Spark | Optional: start it there if traces from the Spark are wanted (not running now) |
+| Repo hygiene | Lockfile, `chmod +x`, branch names, `scripts/check.sh` (its exit code must be made to fail correctly) |
+
+### Only the Mac can do (Hermes must label these "untested")
+| Task | Why |
+|---|---|
+| Real Chrome through DevTools | Needs Chrome and a click on "Allow remote debugging?" each time |
+| `ChromeBrowser` via AppleScript (`chrome.py`) | `osascript` exists only on macOS |
+| `screen.py`: screenshots, mouse, keyboard | Needs a macOS display and Screen Recording / Accessibility permissions |
+| Screenshot fallback with real vision on a real page | Needs a real browser and a screenshot |
+| Logged-in sites (LinkedIn, Gmail) | The Playwright profile needs a one-time headed sign-in on the Mac |
+| Sign-in, CAPTCHA, 2FA, approval prompts | Need a human |
+| Swift overlay build and the Voice Control app | Xcode toolchain (also still broken, see build order step 1) |
+| Citrix typing and anything touching macOS apps | macOS only |
+| Confirming a span appears in the Phoenix UI | The Mac Phoenix runs at `http://localhost:6006` |
+| Opening the SSH tunnel and the Spark Launcher app | Mac side |
+
+### Needs both (Hermes writes, the Mac confirms)
+- `browser_upload` (needs a real browser and a real file picker or input)
+- The `run_playbook` executor against a live site, and the failure ladder
+- The agent loop: Qwen on the Spark planning, a browser on the Mac executing
+
+### How to hand work across
+1. Hermes finishes the Spark-side checks first and pastes the command and output.
+2. It lists what is left as "needs Mac" with the exact command to run, tested in a clean shell.
+3. Mac runs go through `scripts/check.sh` plus the real-browser smoke test. Anything needing a human click is
+   avoided by using the Playwright backend (`browser.backend: playwright`).
+4. Unverified: `AGENTS.md` says the Spark has no GitHub write credentials, but it has an SSH key and its commits have
+   reached GitHub. Confirm who is allowed to push.
+
+---
+
 ## Phase 1: Mac Setup
 
 **Status:** ✅ COMPLETED  
