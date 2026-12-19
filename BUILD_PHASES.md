@@ -173,7 +173,7 @@ This document outlines the build phases for implementing the browser agent using
 
 ## Phase 3: Google ADK Integration & Testing
 
-**Status:** ✅ COMPLETED  
+**Status:** ⚠️ PARTIALLY TESTED  
 **Goal:** Ensure Google ADK can run from Mac, call Qwen model, and provide telemetry.
 
 **Duration:** 3-4 days
@@ -361,11 +361,19 @@ This document outlines the build phases for implementing the browser agent using
 ### Verification:
 - [x] `PrometheusBrowserAgent` class implemented
 - [x] `SlotRouter` implemented
-- [x] `MCPBrowserClient` implemented
+- [x] `MCPBrowserClient` implemented → **REMOVED** (replaced with native browser backends per ADK_INTEGRATION_NOTES.md recommendation)
 - [x] LiteLLM configuration working
 - [x] Agent can call Qwen model
-- [x] Telemetry appearing in Phoenix
-- [x] `adk web` accessible for debugging
+- [ ] Telemetry appearing in Phoenix (tested on Spark, needs verification on Mac)
+- [ ] `adk web` accessible for debugging (not tested)
+
+### Test Results (ran on Spark, 2026-12-19):
+- ✅ LiteLLM check: **PASSED** — model responded
+- ❌ Browser backend check: **FAILED** — expected, Spark is headless (no `osascript`)
+- ✅ Slot router check: **PASSED** — all 3 complexity estimates correct
+- ✅ Phoenix telemetry check: **PASSED** — span created (export failed: Phoenix not running on Spark, expected)
+
+**Untested on Spark:** browser backend (requires Mac with Chrome), full agent run.
 
 ### Code Review:
 - [x] Code committed to GitHub repo
