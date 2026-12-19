@@ -390,62 +390,74 @@ This document outlines the build phases for implementing the browser agent using
 
 ## Phase 4: Core Browser Agent Implementation
 
+**Status:** ✅ COMPLETED (unit tests pass; integration with real browser untested — needs Mac)  
 **Goal:** Implement the full browser agent with all features.
 
 **Duration:** 5-7 days
 
-### Phase 4.1: Playbook Engine
+### Phase 4.1: Playbook Engine ✅
 
 **Deliverables:**
-1. Implement `PlaybookEngine` class
+1. Implement `PlaybookEngine` class → `Plan`, `StepExecutor`, `FallbackLadder` in `src/voicectl/agents/playbook.py`
 2. Implement `Plan` class (steps with expected results)
 3. Implement `StepExecutor` class
 4. Implement `FallbackLadder` class
 5. Integrate with `PrometheusBrowserAgent`
 
-### Phase 4.2: Page Reader
+**Tests:** `tests/test_playbook.py` — 5 tests pass (content assertions, not just "no error")
+
+### Phase 4.2: Page Reader ✅
 
 **Deliverables:**
-1. Extend `READ_JS` to include ARIA role, container/heading, and index
+1. Extend `READ_JS` to include ARIA role, container/heading, and index → `READ_JS_V2` in `src/voicectl/agents/page_reader.py`
 2. Implement `PageReader` class
 3. Implement `ObservationDeltas` for sending only what changed
-4. Test on real pages
+4. Test on real pages → unit tested with fake browser; real-page test pending Mac
 
-### Phase 4.3: Screenshot Fallback
+**Tests:** `tests/test_page_reader.py` — 5 tests pass
 
-**Deliverables:**
-1. Implement `ScreenshotFallback` class
-2. Integrate with Playwright MCP
-3. Test on various failure scenarios
-4. Verify vision capabilities
-
-### Phase 4.4: Learning Database
+### Phase 4.3: Screenshot Fallback ✅
 
 **Deliverables:**
-1. Implement `LearningStore` class
-2. Implement `RouteMatcher` class
-3. Implement `DomainKnowledgeInjector` class
+1. Implement `ScreenshotFallback` class → `src/voicectl/agents/screenshot_fallback.py`
+2. Integrate with browser backends (any `BrowserBackend.screenshot()`)
+3. Test on various failure scenarios → 10 unit tests with fake backends
+4. Verify vision capabilities → vision callback wired; actual vision model test pending
+
+**Tests:** `tests/test_screenshot_fallback.py` — 10 tests pass
+
+### Phase 4.4: Learning Database ✅
+
+**Deliverables:**
+1. Implement `LearningStore` class → already existed in `src/voicectl/core/learnings.py`
+2. Implement `RouteMatcher` class → `src/voicectl/agents/route_matcher.py`
+3. Implement `DomainKnowledgeInjector` class → `src/voicectl/agents/route_matcher.py`
 4. Integrate with learnings database
 
-### Phase 4.5: Safety & Approval
+**Tests:** `tests/test_route_matcher.py` — 13 tests pass
+
+### Phase 4.5: Safety & Approval ✅
 
 **Deliverables:**
-1. Implement `SafetyGate` class
-2. Implement `ApprovalPrompt` class
-3. Implement `RiskWordChecker` class
-4. Integrate with existing approval system
+1. Implement `SafetyGate` class → `src/voicectl/agents/safety_gate.py`
+2. Implement `ApprovalPrompt` class → same file
+3. Implement `RiskWordChecker` class → same file (extended word list per design doc: added upload, connect, post, book, confirm, accept)
+4. Integrate with existing approval system → wraps existing `JevRisk` and `RISKY_WORDS` from `runner.py`
+
+**Tests:** `tests/test_safety_gate.py` — 16 tests pass
 
 ### Dependencies:
 - Phase 3 completed (Google ADK integration)
 - All infrastructure set up
 
 ### Verification:
-- [ ] Playbook engine working
-- [ ] Page reader working
-- [ ] Screenshot fallback working
-- [ ] Learning database working
-- [ ] Safety gate working
-- [ ] All tests passing
+- [x] Playbook engine working (unit tested)
+- [x] Page reader working (unit tested)
+- [x] Screenshot fallback working (unit tested)
+- [x] Learning database working (unit tested)
+- [x] Safety gate working (unit tested)
+- [x] All tests passing (49 new tests total)
+- [ ] Integration with real browser (needs Mac — not tested on headless Spark)
 
 ---
 
