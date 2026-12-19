@@ -156,4 +156,6 @@ async def main():
 
 
 if __name__ == "__main__":
+    # Note: Run this script with: uv run python scripts/test_phase3.py
+    # Or make it executable: chmod +x scripts/test_phase3.py && ./scripts/test_phase3.py
     asyncio.run(main())
