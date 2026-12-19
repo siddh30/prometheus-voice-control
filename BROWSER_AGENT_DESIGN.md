@@ -58,6 +58,122 @@ What this says:
 
 **Why a small dense model may not be faster here (expectation, unmeasured):** Qwen4-35B-A3B activates about 3B parameters per token, stored at 4 bits. A dense 8B model has about 2.7 times as many active parameters. Prefill is limited by compute and decode by memory bandwidth, so on this machine an 8B dense model should be slower per token, not faster. A faster `fast` slot would need fewer active parameters (a dense model of about 3B or less, or a small mixture-of-experts model) or the same model with shorter prompts. This is why the default is the same model for both slots, and why the open questions below ask for measurements first.
 
+## Dual-Model Architecture
+
+**Problem:** Current flow is too slow for "lightning fast" browser interactions (1.6-3.1s per action).
+
+**Solution:** Hierarchical approach with two models:
+- **Big model (Qwen4-35B-A3B):** Handles complex planning, breaks down multi-step tasks, handles domain knowledge injection (RAG), handles escalation
+- **Small model (Qwen3-8B):** Handles simple browser actions (0.1-0.2s per action), quick chat replies, intent classification
+
+```mermaid
+flowchart TB
+    VOICE["Voice request"] --> STT["Whisper STT"]
+    STT --> BIG["Qwen4-35B-A3B<br/>(planner)"]
+    
+    BIG -->|"Break down"| SUBTASKS["Subtasks"]
+    SUBTASKS --> SMALL["Qwen3-8B<br/>(executor)"]
+    
+    SMALL -->|"Success?"| CHECK{"Result?"}
+    CHECK -->|"Yes"| CONTINUE["Continue"]
+    CHECK -->|"No"| ESCALATE["Escalate to big model"]
+    
+    ESCALATE --> BIG
+    CONTINUE --> LEARN["Store in learnings.db"]
+    
+    style BIG fill:#e0e7ff,color:#0f172a
+    style SMALL fill:#dcfce7,color:#0f172a
+    style LEARN fill:#fef3c7,color:#0f172a
+```
+
+### The Learning Architecture
+
+**Two types of learnings:**
+
+1. **General learnings (browser-level):**
+   - "Clicking button X in Chromium works"
+   - "Scrolling with method Y is faster"
+   - **Applies to all domains**
+
+2. **Domain-specific learnings:**
+   - "LinkedIn job search needs this filter sequence"
+   - "Gmail compose button is at this location"
+   - **Applies only to specific domains**
+
+```mermaid
+flowchart TB
+    subgraph DB["learnings.db"]
+        GENERAL["General Learnings<br/>- browser_actions<br/>- performance_patterns<br/>- reliability_patterns"]
+        
+        DOMAIN["Domain Learnings<br/>- linkedin<br/>- gmail<br/>- github"]
+        
+        ESCALATION["Escalation Patterns<br/>- when_small_model_fails<br/>- when_big_model_helps"]
+    end
+    
+    REQUEST["New Request"] --> DETECT["Detect Domain"]
+    DETECT --> INJECT["Inject Learnings"]
+    
+    INJECT --> GENERAL
+    INJECT --> DOMAIN
+    
+    style DB fill:#f6f8fa,color:#0f172a
+    style INJECT fill:#fef3c7,color:#0f172a
+```
+
+### The Continuous Learning Loop
+
+```mermaid
+flowchart TB
+    SESSION1["Session 1"] --> TASK1["Task: Search LinkedIn"]
+    TASK1 --> FAIL1["Small model fails"]
+    FAIL1 --> ESCALATE1["Escalate to big model"]
+    ESCALATE1 --> STORE1["Store: 'LinkedIn filters need JavaScript click'"]
+    
+    SESSION2["Session 2"] --> TASK2["Task: Search LinkedIn"]
+    TASK2 --> SUCCESS2["Small model succeeds"]
+    SUCCESS2 --> STORE2["Store: 'JavaScript click works'"]
+    
+    SESSION3["Session 3"] --> TASK3["Task: Search LinkedIn"]
+    TASK3 --> IMMEDIATE["Small model succeeds immediately"]
+    
+    style SESSION1 fill:#e0e7ff,color:#0f172a
+    style SESSION2 fill:#e0e7ff,color:#0f172a
+    style SESSION3 fill:#dcfce7,color:#0f172a
+```
+
+### The Vector Database for Domain Files
+
+```mermaid
+flowchart TB
+    REQUEST["User: 'Search for ML jobs on LinkedIn'"] --> VECTOR["Compute vector"]
+    VECTOR --> SIMILARITY["Cosine similarity"]
+    
+    SIMILARITY --> TOP3["Top 3 relevant domain files"]
+    TOP3 --> INJECT["Inject into prompt"]
+    
+    INJECT --> PROMPT["Prompt with:<br/>- Domain-specific learnings<br/>- General learnings<br/>- Task"]
+    
+    style REQUEST fill:#e1f5ff,color:#0f172a
+    style PROMPT fill:#fef3c7,color:#0f172a
+```
+
+### Telemetry: Phoenix (Arize)
+
+**Already set up in the codebase:**
+
+```yaml
+telemetry:
+  enabled: true
+  project: voicectl
+  endpoint: http://localhost:6006/v1/traces   # Phoenix (scripts/phoenix.sh)
+```
+
+**What we'll add:**
+- Trace the dual-model flow
+- Track which model handles each subtask
+- Track escalation patterns
+- Track learning effectiveness
+
 ## Flow
 
 ```mermaid
