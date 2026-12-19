@@ -5,8 +5,42 @@
 
 ## The two paths
 
+```mermaid
+flowchart TB
+    CONFIG["config.yaml<br/>llm.provider: local | anthropic"]
+    
+    CONFIG -->|"local"| LOCAL["OpenAICompatibleLLM<br/>llm/openai_compat.py"]
+    CONFIG -->|"anthropic"| CLOUD["AnthropicLLM<br/>llm/anthropic.py"]
+    
+    LOCAL --> TUNNEL["SSH Tunnel<br/>Mac localhost:8000 → Spark localhost:8000"]
+    TUNNEL --> VLLM["vLLM on Spark<br/>Qwen4-35B-A3B"]
+    
+    CLOUD --> ANTHROPIC["Anthropic API<br/>api.anthropic.com"]
+    
+    style LOCAL fill:#dcfce7,color:#0f172a
+    style VLLM fill:#dcfce7,color:#0f172a
+    style CLOUD fill:#e0e7ff,color:#0f172a
+    style ANTHROPIC fill:#e0e7ff,color:#0f172a
+```
+
 ### Path 1: Local model on DGX Spark (via SSH tunnel)
 **For users who have a DGX Spark (or any machine running vLLM).**
+
+```mermaid
+flowchart LR
+    MAC["Your Mac<br/>Prometheus app"]
+    TUNNEL["SSH Tunnel<br/>ssh -N -L 8000:127.0.0.1:8000 spark"]
+    SPARK["DGX Spark<br/>vLLM server<br/>localhost:8000"]
+    MODEL["Qwen4-35B-A3B<br/>loaded in VRAM"]
+    
+    MAC -->|"http://localhost:8000/v1"| TUNNEL
+    TUNNEL -->|"forwards to"| SPARK
+    SPARK --> MODEL
+    
+    style MAC fill:#e1f5ff,color:#0f172a
+    style SPARK fill:#dcfce7,color:#0f172a
+    style MODEL fill:#dcfce7,color:#0f172a
+```
 
 - **LLM server:** vLLM serving Qwen4-35B-A3B (or any OpenAI-compatible model)
 - **Network:** SSH tunnel from Mac to Spark (Mac's `localhost:8000` → Spark's `localhost:8000`)
@@ -33,6 +67,22 @@
 
 ### Path 2: Cloud Claude (current setup)
 **For users who don't have a local model or want to use Claude.**
+
+```mermaid
+flowchart LR
+    MAC["Your Mac<br/>Prometheus app"]
+    SDK["Anthropic SDK<br/>llm/anthropic.py"]
+    API["Anthropic API<br/>api.anthropic.com"]
+    CLAUDE["Claude Sonnet 4.6<br/>or Haiku 4.5"]
+    
+    MAC --> SDK
+    SDK -->|"HTTPS<br/>ANTHROPIC_API_KEY"| API
+    API --> CLAUDE
+    
+    style MAC fill:#e1f5ff,color:#0f172a
+    style API fill:#e0e7ff,color:#0f172a
+    style CLAUDE fill:#e0e7ff,color:#0f172a
+```
 
 - **LLM server:** Anthropic Claude API (cloud)
 - **Network:** Direct HTTPS connection to Anthropic's API
@@ -61,6 +111,40 @@
 ## Modularizing the connection layer
 
 ### Current architecture
+```mermaid
+flowchart TB
+    subgraph CODE["Rest of Prometheus code"]
+        MODES["modes/*.py"]
+        ACTIONS["actions/*.py"]
+        AGENTS["agents/runner.py"]
+    end
+    
+    subgraph LLM_LAYER["src/voicectl/llm/"]
+        PROTOCOL["LLM Protocol<br/>__init__.py"]
+        ANTHROPIC["AnthropicLLM<br/>anthropic.py"]
+        OPENAI["OpenAICompatibleLLM<br/>openai_compat.py<br/>(to be created)"]
+    end
+    
+    subgraph PROVIDERS["LLM Providers"]
+        CLAUDE["Anthropic Claude<br/>cloud API"]
+        QWEN["Qwen4-35B-A3B<br/>vLLM on Spark"]
+    end
+    
+    MODES --> PROTOCOL
+    ACTIONS --> PROTOCOL
+    AGENTS --> PROTOCOL
+    
+    PROTOCOL --> ANTHROPIC
+    PROTOCOL --> OPENAI
+    
+    ANTHROPIC --> CLAUDE
+    OPENAI --> QWEN
+    
+    style PROTOCOL fill:#fef3c7,color:#0f172a
+    style ANTHROPIC fill:#e0e7ff,color:#0f172a
+    style OPENAI fill:#dcfce7,color:#0f172a
+    style CLAUDE fill:#e0e7ff,color:#0f172a
+    style QWEN fill:#dcfce7,color:#0f172a
 ```
 src/voicectl/llm/
 ├── __init__.py          # LLM Protocol + set_llm() hook
@@ -142,6 +226,24 @@ class OpenAICompatibleLLM:
 ```
 
 ### Config-driven selection
+
+```mermaid
+flowchart TB
+    CONFIG["config.yaml<br/>llm.provider: local | anthropic"]
+    
+    CONFIG -->|"local"| LOCAL_INIT["OpenAICompatibleLLM<br/>base_url: http://localhost:8000/v1<br/>model: Qwen4-35B-A3B"]
+    CONFIG -->|"anthropic"| CLOUD_INIT["AnthropicLLM<br/>model: claude-sonnet-4-6<br/>ANTHROPIC_API_KEY"]
+    
+    LOCAL_INIT --> SET_LLM["set_llm()"]
+    CLOUD_INIT --> SET_LLM
+    
+    SET_LLM --> CURRENT["current() returns<br/>the active LLM"]
+    
+    style CONFIG fill:#fef3c7,color:#0f172a
+    style LOCAL_INIT fill:#dcfce7,color:#0f172a
+    style CLOUD_INIT fill:#e0e7ff,color:#0f172a
+    style SET_LLM fill:#fef3c7,color:#0f172a
+```
 **File:** `config.yaml`
 ```yaml
 llm:
@@ -169,6 +271,33 @@ def init_llm(config):
 ```
 
 ## Setup guide for users
+
+```mermaid
+flowchart TB
+    START["Start Prometheus setup"]
+    
+    START --> CHOICE{"Choose your path"}
+    
+    CHOICE -->|"I have a Spark<br/>or local model"| LOCAL_PATH["Path 1: Local model"]
+    CHOICE -->|"I want to use<br/>Claude cloud"| CLOUD_PATH["Path 2: Cloud Claude"]
+    
+    LOCAL_PATH --> L1["1. Set up vLLM on Spark<br/>clone repo + run setup.sh"]
+    L1 --> L2["2. Start vLLM server<br/>./start.sh"]
+    L2 --> L3["3. Create SSH tunnel<br/>ssh -N -L 8000:127.0.0.1:8000 spark"]
+    L3 --> L4["4. Configure Prometheus<br/>llm.provider: local"]
+    L4 --> L5["5. Test<br/>curl http://localhost:8000/v1/models"]
+    L5 --> DONE["Done!"]
+    
+    CLOUD_PATH --> C1["1. Get API key<br/>console.anthropic.com"]
+    C1 --> C2["2. Set env var<br/>export ANTHROPIC_API_KEY=***"]
+    C2 --> C3["3. Configure Prometheus<br/>llm.provider: anthropic"]
+    C3 --> DONE
+    
+    style START fill:#fef3c7,color:#0f172a
+    style LOCAL_PATH fill:#dcfce7,color:#0f172a
+    style CLOUD_PATH fill:#e0e7ff,color:#0f172a
+    style DONE fill:#d4edda,color:#0f172a
+```
 
 ### For local model (Spark):
 1. **Set up vLLM on the Spark:**
