@@ -13,8 +13,7 @@ from typing import Any
 
 import litellm
 from google.adk import Agent
-from google.adk.tools import Toolset
-from google.adk.tools.mcp_toolset import McpToolset
+from google.adk.tools.mcp_tool import McpToolset
 
 from voicectl.core.config import Config
 from voicectl.core.learnings import LearningStore
