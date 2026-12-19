@@ -1,0 +1,556 @@
+# Browser Agent: Build Phases
+
+**Status:** Implementation plan.
+**Parent documents:** `BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)
+**Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
+
+## Overview
+
+This document outlines the build phases for implementing the browser agent using Google ADK. Each phase has clear deliverables and dependencies.
+
+---
+
+## Phase 1: Mac Setup
+
+**Goal:** Set up all prerequisites on the Mac for running the browser agent.
+
+**Duration:** 1-2 days
+
+### Deliverables:
+
+1. **Install Python dependencies:**
+   ```bash
+   pip install google-adk litellm playwright mcp arize-phoenix-otel opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+   ```
+
+2. **Install Node.js dependencies:**
+   ```bash
+   npm install -g @playwright/mcp
+   ```
+
+3. **Set up dedicated Chrome profile:**
+   ```bash
+   # Create profile directory
+   mkdir -p ~/Library/Application\ Support/Google/Chrome/Prometheus
+   
+   # Launch Chrome with profile
+   open -a "Google Chrome" --args --user-data-dir="$HOME/Library/Application\ Support/Google/Chrome/Prometheus"
+   
+   # Log in to required sites (LinkedIn, Gmail, GitHub, etc.)
+   ```
+
+4. **Set up SSH tunnel automation:**
+   ```bash
+   # Create launch agent for SSH tunnel
+   cat > ~/Library/LaunchAgents/com.prometheus.vllm-tunnel.plist << EOF
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+       <key>Label</key>
+       <string>com.prometheus.vllm-tunnel</string>
+       <key>ProgramArguments</key>
+       <array>
+           <string>/usr/bin/ssh</string>
+           <string>-N</string>
+           <string>-L</string>
+           <string>8000:127.0.0.1:8000</string>
+           <string>spark</string>
+       </array>
+       <key>RunAtLoad</key>
+       <true/>
+       <key>KeepAlive</key>
+       <true/>
+   </dict>
+   </plist>
+   EOF
+   
+   # Load the launch agent
+   launchctl load ~/Library/LaunchAgents/com.prometheus.vllm-tunnel.plist
+   ```
+
+5. **Verify SSH tunnel:**
+   ```bash
+   # Test connection
+   curl http://localhost:8000/v1/models
+   
+   # Expected output: JSON with Qwen4-35B-A3B model
+   ```
+
+6. **Set up Phoenix telemetry:**
+   ```bash
+   # Start Phoenix
+   cd ~/projects/mini/prometheus-voice-control
+   ./scripts/phoenix.sh
+   
+   # Verify Phoenix is running
+   open http://localhost:6006
+   ```
+
+### Dependencies:
+- Mac with Python 3.11+ and Node.js 18+
+- SSH access to Spark (`ssh spark` works)
+- Chrome installed
+- vLLM running on Spark
+
+### Verification:
+- [ ] All Python packages installed
+- [ ] Playwright MCP installed
+- [ ] Chrome profile created and logged in
+- [ ] SSH tunnel working (`curl http://localhost:8000/v1/models` returns model list)
+- [ ] Phoenix running and accessible
+
+---
+
+## Phase 2: Spark Infrastructure
+
+**Goal:** Set up all infrastructure on the Spark for the browser agent.
+
+**Duration:** 2-3 days
+
+### Deliverables:
+
+1. **Set up vector database for domain knowledge:**
+   ```bash
+   # Install ChromaDB or similar vector database
+   pip install chromadb sentence-transformers
+   
+   # Create domain knowledge vector database
+   python scripts/setup_vector_db.py
+   ```
+
+2. **Create domain knowledge files:**
+   ```bash
+   # Create domain knowledge directory
+   mkdir -p docs/domain-knowledge
+   
+   # Create files for each domain
+   touch docs/domain-knowledge/linkedin_job_search.md
+   touch docs/domain-knowledge/linkedin_messaging.md
+   touch docs/domain-knowledge/gmail_compose.md
+   touch docs/domain-knowledge/github_pr_review.md
+   ```
+
+3. **Set up learnings database:**
+   ```bash
+   # Create learnings database schema
+   python scripts/setup_learnings_db.py
+   ```
+
+4. **Verify vLLM is running:**
+   ```bash
+   # Check vLLM status
+   ssh spark 'curl http://localhost:8000/v1/models'
+   
+   # Expected output: JSON with Qwen4-35B-A3B model
+   ```
+
+5. **Set up ADK web debugging (optional):**
+   ```bash
+   # Install ADK web on Spark (if needed)
+   ssh spark 'pip install google-adk'
+   
+   # Start ADK web server
+   ssh spark 'adk web --port 8080'
+   ```
+
+### Dependencies:
+- Spark with Python 3.11+
+- vLLM running on Spark
+- 128GB RAM available
+- 121GB VRAM available
+
+### Verification:
+- [ ] Vector database created and populated
+- [ ] Domain knowledge files created
+- [ ] Learnings database created
+- [ ] vLLM running and accessible
+- [ ] ADK web accessible (if set up)
+
+---
+
+## Phase 3: Google ADK Integration & Testing
+
+**Goal:** Ensure Google ADK can run from Mac, call Qwen model, and provide telemetry.
+
+**Duration:** 3-4 days
+
+### Deliverables:
+
+1. **Implement `PrometheusBrowserAgent` class:**
+   ```python
+   # src/voicectl/agents/google_adk_agent.py
+   from google.adk import Agent
+   from google.adk.tools import Toolset
+   from google.adk.tools.mcp_toolset import McpToolset
+   from google.adk.models import LiteLlm
+   
+   class PrometheusBrowserAgent:
+       """Browser agent using Google ADK with MCP browser integration."""
+       
+       def __init__(self, config):
+           # Implementation
+           pass
+       
+       async def run(self, task: str) -> str:
+           # Implementation
+           pass
+   ```
+
+2. **Implement `SlotRouter` for two-slot design:**
+   ```python
+   # src/voicectl/agents/slot_router.py
+   class SlotRouter:
+       """Routes requests to planner or fast slot based on complexity."""
+       
+       def __init__(self, config):
+           # Implementation
+           pass
+       
+       async def route(self, request: str, complexity: str) -> str:
+           # Implementation
+           pass
+   ```
+
+3. **Implement `MCPBrowserClient` for browser automation:**
+   ```python
+   # src/voicectl/agents/mcp_browser.py
+   from mcp import ClientSession, StdioServerParameters
+   from mcp.client.stdio import stdio_client
+   
+   class MCPBrowserClient:
+       """Client for MCP browser automation via Playwright."""
+       
+       def __init__(self):
+           # Implementation
+           pass
+       
+       async def navigate(self, url: str):
+           # Implementation
+           pass
+       
+       async def click(self, selector: str):
+           # Implementation
+           pass
+       
+       async def type_text(self, selector: str, text: str):
+           # Implementation
+           pass
+       
+       async def screenshot(self):
+           # Implementation
+           pass
+   ```
+
+4. **Set up LiteLLM configuration:**
+   ```yaml
+   # config/litellm_config.yaml
+   model_list:
+     - model_name: qwen4-35b-a3b
+       litellm_params:
+         model: openai/qwen4-35b-a3b
+         api_base: http://localhost:8000/v1
+         api_key: not-needed
+         temperature: 0
+         max_tokens: 4096
+   
+   router_settings:
+     routing_strategy: simple-shuffle
+     num_retries: 3
+     retry_after: 5
+   ```
+
+5. **Integrate with existing `AgentRunner`:**
+   ```python
+   # src/voicectl/agents/runner.py (modify existing)
+   from voicectl.agents.google_adk_agent import PrometheusBrowserAgent
+   from voicectl.agents.slot_router import SlotRouter
+   
+   class AgentRunner:
+       """Main agent runner that integrates Google ADK."""
+       
+       def __init__(self, config):
+           self.config = config
+           self.browser_agent = PrometheusBrowserAgent(config)
+           self.slot_router = SlotRouter(config)
+       
+       async def run_browser_task(self, task: str, complexity: str) -> str:
+           # Implementation
+           pass
+   ```
+
+6. **Set up Phoenix telemetry integration:**
+   ```python
+   # src/voicectl/telemetry/phoenix_tracer.py
+   from opentelemetry import trace
+   from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+   from opentelemetry.sdk.trace import TracerProvider
+   from opentelemetry.sdk.trace.export import BatchSpanProcessor
+   
+   def setup_phoenix_tracing():
+       """Set up Phoenix tracing for Google ADK."""
+       # Implementation
+       pass
+   ```
+
+7. **Test Google ADK + LiteLLM + vLLM:**
+   ```bash
+   # Test LiteLLM
+   python -c "
+   import litellm
+   response = litellm.completion(
+       model='openai/qwen4-35b-a3b',
+       messages=[{'role': 'user', 'content': 'Hello'}],
+       api_base='http://localhost:8000/v1',
+       api_key='not-needed'
+   )
+   print(response.choices[0].message.content)
+   "
+   ```
+
+8. **Test MCP browser integration:**
+   ```bash
+   # Test connection
+   python -c "
+   import asyncio
+   from voicectl.agents.mcp_browser import MCPBrowserClient
+   
+   async def test():
+       client = MCPBrowserClient()
+       await client.connect()
+       result = await client.navigate('https://example.com')
+       print(result)
+       await client.close()
+   
+   asyncio.run(test())
+   "
+   ```
+
+9. **Test full agent:**
+   ```bash
+   # Run agent on a simple task
+   python -c "
+   import asyncio
+   from voicectl.agents.google_adk_agent import PrometheusBrowserAgent
+   
+   async def test():
+       agent = PrometheusBrowserAgent(config)
+       result = await agent.run('Navigate to example.com and extract the title')
+       print(result)
+   
+   asyncio.run(test())
+   "
+   ```
+
+10. **Verify telemetry:**
+    ```bash
+    # Check Phoenix dashboard
+    open http://localhost:6006
+    
+    # Verify traces are appearing
+    ```
+
+### Dependencies:
+- Phase 1 completed (Mac setup)
+- Phase 2 completed (Spark infrastructure)
+- GitHub repo with code
+
+### Verification:
+- [ ] `PrometheusBrowserAgent` class implemented
+- [ ] `SlotRouter` implemented
+- [ ] `MCPBrowserClient` implemented
+- [ ] LiteLLM configuration working
+- [ ] Agent can call Qwen model
+- [ ] Telemetry appearing in Phoenix
+- [ ] `adk web` accessible for debugging
+
+### Code Review:
+- [ ] Code committed to GitHub repo
+- [ ] Code reviewed and approved
+- [ ] Tests passing
+
+### Pull and Test:
+- [ ] User pulls code from GitHub
+- [ ] User tests on Mac
+- [ ] User verifies telemetry in Phoenix
+- [ ] User confirms agent can call Qwen model
+
+---
+
+## Phase 4: Core Browser Agent Implementation
+
+**Goal:** Implement the full browser agent with all features.
+
+**Duration:** 5-7 days
+
+### Phase 4.1: Playbook Engine
+
+**Deliverables:**
+1. Implement `PlaybookEngine` class
+2. Implement `Plan` class (steps with expected results)
+3. Implement `StepExecutor` class
+4. Implement `FallbackLadder` class
+5. Integrate with `PrometheusBrowserAgent`
+
+### Phase 4.2: Page Reader
+
+**Deliverables:**
+1. Extend `READ_JS` to include ARIA role, container/heading, and index
+2. Implement `PageReader` class
+3. Implement `ObservationDeltas` for sending only what changed
+4. Test on real pages
+
+### Phase 4.3: Screenshot Fallback
+
+**Deliverables:**
+1. Implement `ScreenshotFallback` class
+2. Integrate with Playwright MCP
+3. Test on various failure scenarios
+4. Verify vision capabilities
+
+### Phase 4.4: Learning Database
+
+**Deliverables:**
+1. Implement `LearningStore` class
+2. Implement `RouteMatcher` class
+3. Implement `DomainKnowledgeInjector` class
+4. Integrate with learnings database
+
+### Phase 4.5: Safety & Approval
+
+**Deliverables:**
+1. Implement `SafetyGate` class
+2. Implement `ApprovalPrompt` class
+3. Implement `RiskWordChecker` class
+4. Integrate with existing approval system
+
+### Dependencies:
+- Phase 3 completed (Google ADK integration)
+- All infrastructure set up
+
+### Verification:
+- [ ] Playbook engine working
+- [ ] Page reader working
+- [ ] Screenshot fallback working
+- [ ] Learning database working
+- [ ] Safety gate working
+- [ ] All tests passing
+
+---
+
+## Phase 5: Evaluation & Testing
+
+**Goal:** Evaluate the browser agent and optimize performance.
+
+**Duration:** 5-7 days
+
+### Deliverables:
+
+1. **Create evaluation set (20-30 real tasks):**
+   - Gmail tasks
+   - YouTube tasks
+   - Form filling tasks
+   - Search tasks
+   - Job search tasks
+   - Follow-up questions on collected data
+
+2. **Run evaluation on Claude:**
+   - Measure success rate
+   - Measure steps per task
+   - Measure model calls per task
+   - Measure time per task
+
+3. **Run evaluation on Qwen:**
+   - Measure success rate
+   - Measure steps per task
+   - Measure model calls per task
+   - Measure time per task
+
+4. **Compare results:**
+   - Claude vs Qwen
+   - Identify strengths and weaknesses
+   - Decide if Qwen is ready for production
+
+5. **Optimize performance:**
+   - Tune step budgets
+   - Optimize page reader
+   - Optimize observation deltas
+   - Tune escalation patterns
+
+### Dependencies:
+- Phase 4 completed (core implementation)
+- Evaluation set created
+
+### Verification:
+- [ ] Evaluation set created
+- [ ] Evaluation run on Claude
+- [ ] Evaluation run on Qwen
+- [ ] Results compared
+- [ ] Performance optimized
+- [ ] Qwen ready for production (or not)
+
+---
+
+## Phase 6: Production Deployment
+
+**Goal:** Deploy the browser agent to production.
+
+**Duration:** 2-3 days
+
+### Deliverables:
+
+1. **Set up production environment:**
+   - Configure production Chrome profile
+   - Set up production Phoenix dashboard
+   - Set up production ADK web (if needed)
+
+2. **Run full evaluation set:**
+   - Verify all tasks pass
+   - Verify performance meets requirements
+
+3. **Deploy to production:**
+   - Deploy code to production
+   - Configure production config
+   - Set up monitoring and alerting
+
+4. **Monitor performance:**
+   - Track success rate
+   - Track performance metrics
+   - Track learning effectiveness
+
+### Dependencies:
+- Phase 5 completed (evaluation)
+- Qwen ready for production
+
+### Verification:
+- [ ] Production environment set up
+- [ ] Full evaluation set passed
+- [ ] Code deployed to production
+- [ ] Monitoring and alerting set up
+- [ ] Performance metrics tracked
+
+---
+
+## Timeline Summary
+
+| Phase | Duration | Dependencies |
+|-------|----------|--------------|
+| Phase 1: Mac Setup | 1-2 days | None |
+| Phase 2: Spark Infrastructure | 2-3 days | Phase 1 |
+| Phase 3: Google ADK Integration | 3-4 days | Phase 1, 2 |
+| Phase 4: Core Implementation | 5-7 days | Phase 3 |
+| Phase 5: Evaluation & Testing | 5-7 days | Phase 4 |
+| Phase 6: Production Deployment | 2-3 days | Phase 5 |
+
+**Total estimated duration:** 18-26 days (3-4 weeks)
+
+---
+
+## Next Steps
+
+1. **Review and approve this plan**
+2. **Start with Phase 1: Mac Setup**
+3. **Track progress in this document**
+4. **Update as we progress through phases**
+
+**What's your call?** Do you want to proceed with this plan, or do you want to modify it?
