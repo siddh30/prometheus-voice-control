@@ -1,8 +1,36 @@
-# Prometheus browser agent on Qwen: design
+# Prometheus browser agent: High-Level Design (HLD)
 
 **Status:** design with open questions. Only the speed numbers in "What was measured" have been tested; everything else is a proposal and has not been run against Qwen.
 **Context:** moving Prometheus off Claude onto local models served by vLLM on the DGX Spark. Related documents: `LOCAL_MODEL_PLAN.md` and `LLM_CONNECTION_ARCHITECTURE.md` (branch `hermes/local-model-swap`), `DESIGN.md` (app principles), `AGENTS.md` (short brief for working on this).
 **How to read this:** decisions are stated plainly. Anything undecided is in **Open questions and options** at the end, each with options, a recommendation and how to decide it. Work through those with Hermes.
+
+## Agent Framework Decision
+
+**Decision (2026-12-19):** Use **Google ADK** (Agent Development Kit) for the browser agent.
+
+**Why:**
+- Native MCP browser support (Playwright integration)
+- Multi-agent orchestration (planner + fast slot design)
+- Built-in debugging (`adk web`) for visual inspection
+- Phoenix telemetry integration (already set up in Prometheus)
+- State management and artifact storage for screenshots and scraped data
+
+**Architecture:**
+```
+Prometheus (macOS)
+  ↓
+Google ADK (agent loop)
+  ↓
+LiteLLM (routing)
+  ↓
+vLLM (http://localhost:8000/v1 via SSH tunnel)
+  ↓
+Qwen4-35B-A3B (DGX Spark)
+  ↓
+MCP Browser Integration (Playwright)
+  ↓
+Chrome (logged-in profile)
+```
 
 ## The idea in one paragraph
 The user is in agent mode and browser mode. Speech is transcribed and goes through Jev where it helps (an instant command skips the model, and a complexity score sets the step budget). Once it is clear the request needs the browser, **a playbook takes over and everything else happens inside it**: it works out which site the request is about, injects the domain knowledge for it, checks whether the answer is already collected, checks the starting state and any missing inputs, writes a plan, and runs the plan step by step. When a step fails there is a short fallback ladder ending in a screenshot. After a successful run, every place where the plan had to change is recorded in the learnings database, so the next plan starts better.
@@ -35,6 +63,8 @@ Each slot declares what it can do (vision, context length, tool-call parser), so
 | Quick chat reply | fast | cheap |
 
 **Default: both slots point at the same Qwen4-35B-A3B.** That adds no memory and no new failure mode, and the code path for two models is already in place. A different `fast` model is switched in only if the measurements below show it pays off. If both slots are the same model, "escalate to the planner" simply means retrying with more context and the planner prompt.
+
+**Decision (2026-12-19):** Start with same Qwen4-35B-A3B in both slots. Keep the two-slot design for future flexibility. Only switch to a smaller model if evaluation shows the fast slot's calls are a large share of time.
 
 ## What was measured (the big model only)
 Qwen4-35B-A3B, standard mode (vLLM), thinking off, temperature 0, every page unique so nothing is cached, one request at a time, on the Spark, 2026-12-19:
@@ -387,20 +417,35 @@ Work through these with Hermes. Each has options, my recommendation, and how to 
 - Options: lower the big model's share; use a smaller second model; use the same model for both slots (no extra memory).
 - Decide by: the real memory use after loading a candidate, with the freeze guard respected.
 
+**Decision (2026-12-19):** Parked. Both slots use the same model (A1), so no extra memory is needed. Revisit only if we later decide to run a different model in the fast slot.
+
 **A3. Does Qwen3-8B (or any other family) behave in a Qwen4 setup?** It uses a different chat template and tool-call parser from Qwen4. Need to check tool calls and thinking control.
 - Decide by: running the browser tool-call tests on it.
 
+**Decision (2026-12-19):** Parked. Not using Qwen3-8B, so no testing needed. Revisit only if we later decide to use a different model family in the fast slot.
+
 **A4. Vision for the screenshot fallback.** Qwen4 has vision. Qwen3-8B is, as far as I know, text only. Which slot does the screenshot step use?
 - Recommendation: the planner slot. Check that vision actually works on real pages, and what a screenshot costs in tokens.
+
+**Decision (2026-12-19):** Screenshots always go to the planner slot. The fast slot should never receive screenshots. The planner slot uses screenshots to:
+1. Understand what's on the page when text-based reading fails
+2. Alter the plan based on what it sees
+3. Provide the new steps for execution
 
 **A5. Fallback to Claude.** Keep Claude as an automatic fallback when the local model is down or weak, or go fully local?
 - Options: fully local; manual switch by config; automatic fallback after N failures or a timeout.
 - Trade-off: any cloud fallback sends page content off the machine. Decide by how often local failures occur in the evaluation.
 
+**Decision (2026-12-19):** No fallback to Claude. Fully local. The whole point of Spark + Hermes + Qwen is to migrate away from Claude. Claude is expensive and defeats the purpose. Better to have proper error propagation and handle failures gracefully.
+
 **A6. Load more than one model and switch by task?** (Hermes asked this too.) The slot design allows it. It depends on A1 and A2.
+
+**Decision (2026-12-19):** Keep the two-slot design, but both slots use the same model (Qwen4-35B-A3B). This is designing for the future — we have flexibility to swap in different models later without changing the architecture.
 
 ### B. The agent loop and page reading
 **B1. Page reader.** Add the ARIA role, the container or nearby heading, and an index among identical labels to `READ_JS`. Options: extend `READ_JS`; use the accessibility tree from the DevTools backend. Raise the 80-element and 3,500-character limits or not? Decide by: how often the target is ambiguous or off-screen on real pages.
+
+**Decision (2026-12-19):** Extend `READ_JS` to include ARIA role, container/heading, and index. Anything that gives more clean context should be there. Keep the current limits (80 elements, 3,500 characters) for now. Revisit limits if evaluation shows we're missing targets.
 
 **B2. Observation size and deltas.** Prefill dominates step time, so how much of the page to send matters most. Options: send the full read each step; send only what changed after the first read; send only the elements near the target. Decide by: success rate against tokens per step in the evaluation set.
 
