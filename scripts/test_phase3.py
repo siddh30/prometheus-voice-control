@@ -53,7 +53,8 @@ async def test_browser_backend():
     print("\nTesting native browser backend...")
 
     try:
-        config = Config(raw={})
+        # Playwright Chromium: no "Allow remote debugging?" prompt in the user's Chrome
+        config = Config(raw={"browser": {"backend": "playwright", "headless": True}})
         browser = default_browser(config)
         print(f"✅ Browser backend initialized: {type(browser).__name__}")
 

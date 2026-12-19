@@ -69,9 +69,17 @@ class PrometheusBrowserAgent:
         log.info("LiteLLM configured for model: %s", model_name)
 
     def _get_browser_backend(self):
-        """Get the native browser backend."""
-        # Use the default_browser which prefers DevTools (user's real Chrome)
-        return default_browser(self.config)
+        """Get the native browser backend.
+
+        Defaults to the separate Playwright Chromium profile, which never shows Chrome's
+        "Allow remote debugging?" dialog. Set browser.backend (auto | devtools | chrome) in the
+        config to drive the user's real Chrome instead.
+        """
+        raw = dict(self.config.raw)
+        browser_cfg = dict(raw.get("browser") or {})
+        browser_cfg.setdefault("backend", "playwright")
+        raw["browser"] = browser_cfg
+        return default_browser(Config(raw=raw))
 
     async def _create_agent(self) -> Agent:
         """Create the ADK agent with browser tools."""
