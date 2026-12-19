@@ -1,6 +1,6 @@
 # Browser Agent: Build Phases
 
-**Status:** In Progress - Phase 3 Starting  
+**Status:** Phases 1 to 4 built; Phases 3 and 4 verified on the Mac for plumbing only (see the Mac verification sections). Phase 5 (evaluation) not started.  
 **Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
@@ -375,22 +375,44 @@ This document outlines the build phases for implementing the browser agent using
 
 **Untested on Spark:** browser backend (requires Mac with Chrome), full agent run.
 
+### Mac verification and changes (Claude review, 2026-12-19)
+First run on the Mac (Python 3.14.8, google-adk 2.17.1, litellm 1.114.2): **0 of 4 checks passed**. After the fixes below,
+`scripts/test_phase3.py` passes **4 of 4** on the Mac. Full detail: `docs/ADK_INTEGRATION_NOTES.md`.
+
+What was changed (all on `single-mode`):
+| Change | Why |
+|---|---|
+| Removed `Toolset` import; `McpToolset` from `google.adk.tools.mcp_tool` | Names did not exist in the installed package |
+| Model name `qwen4-35b-a3b` to `Qwen4-35B-A3B` (agent, test, `litellm_config.yaml`) | vLLM names are case-sensitive |
+| `Config(raw={})` in the test | `Config` requires `raw` |
+| Removed `insecure=True` from the HTTP OTLP exporter | Only the gRPC exporter accepts it |
+| MCP client kept its connection open with `AsyncExitStack` | The `async with` closed it before first use |
+| Hermes then replaced Playwright MCP with the native browser backends and removed the duplicate classes | Followed the notes' recommendation |
+| `SlotRouter` import fixed in `test_phase3.py` | Test imported it from the wrong module |
+| Agent and Phase 3 test default to `browser.backend: playwright` (separate Chromium profile) | The real-Chrome DevTools path asks "Allow remote debugging?" on every connection, so unattended runs fail ("Chrome didn't answer") |
+| Added `docs/HERMES_ENGINEERING_RULES.md` and review feedback in `AGENTS.md` | Reusable rules for Hermes |
+
+Still open from the review:
+- `scripts/check.sh` prints "ALL CHECKS PASSED" even when `test_phase3.py` shows 3/4, because the test script always exits 0.
+- Phoenix: the test checks that no error is raised; a span arriving in the Phoenix UI has not been confirmed.
+- The Mac app still defaults to the user's real Chrome (`auto`); only the agent defaults to Playwright.
+
 ### Code Review:
 - [x] Code committed to GitHub repo
 - [x] Code reviewed and approved
 - [x] Tests passing
 
 ### Pull and Test:
-- [ ] User pulls code from GitHub
-- [ ] User tests on Mac
-- [ ] User verifies telemetry in Phoenix
-- [ ] User confirms agent can call Qwen model
+- [x] User pulls code from GitHub
+- [x] User tests on Mac (4/4 with the Playwright backend, 2026-12-19)
+- [ ] User verifies telemetry in Phoenix (UI check not done)
+- [x] Agent can call Qwen model (LiteLLM check passes through the tunnel)
 
 ---
 
 ## Phase 4: Core Browser Agent Implementation
 
-**Status:** ✅ COMPLETED (unit tests pass; integration with real browser untested — needs Mac)  
+**Status:** ⚠️ BUILT, PARTLY VERIFIED (unit tests and a live-page playbook run pass on the Mac; vision fallback, failure ladder and agent loop not yet run)  
 **Goal:** Implement the full browser agent with all features.
 
 **Duration:** 5-7 days
@@ -457,7 +479,12 @@ This document outlines the build phases for implementing the browser agent using
 - [x] Learning database working (unit tested)
 - [x] Safety gate working (unit tested)
 - [x] All tests passing (49 new tests total)
-- [ ] Integration with real browser (needs Mac — not tested on headless Spark)
+- [x] Mac: the 50 tests selected by `-k "playbook or page_reader or screenshot or route_matcher or safety"` pass (2026-12-19)
+- [x] Mac: playbook run on a real page (Playwright Chromium, headless, example.com): `goto` with an expected-text check and `click "Learn more"` with expected text "IANA" passed; a click on a missing element stopped with a clear error
+- [ ] Screenshot fallback with real vision (only fake-backend tests have run)
+- [ ] Failure ladder (re-read, find by name, screenshot and vision) against a real page
+- [ ] Agent loop: Qwen planning and calling the playbook through ADK
+- [ ] Real logins: the Playwright profile needs a one-time sign-in per site
 
 ---
 
