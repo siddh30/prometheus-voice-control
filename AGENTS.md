@@ -1,0 +1,41 @@
+# Working on the Prometheus browser agent (read this first)
+
+This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses or builds the Prometheus browser agent. The user is replacing Claude with this setup. Be a concrete, direct design partner.
+
+## Where things are
+- `BROWSER_AGENT_DESIGN.md`: the agreed design (flow diagram, tools, safety). Read it before proposing anything.
+- `docs/domain-knowledge/`: domain knowledge injected into the agent. Start with `career-positioning.md`.
+- `src/voicectl/agents/`: current agent. `browser.py` (tool interface and backends), `chrome.py` (real Chrome via AppleScript, the default), `devtools.py` (Chrome DevTools backend), `screen.py` (screenshots, mouse, keyboard), `runner.py` (the loop).
+- `LOCAL_MODEL_PLAN.md` (branch `hermes/local-model-swap`): your own plan for moving Prometheus onto Qwen.
+- `DESIGN.md`: the app's principles. Keep "one brain" and "everything is a plugin".
+
+## How to work with the user
+- **Decide, do not ask.** The user wants few follow-up questions. Make small choices yourself (names, locations, defaults) and say what you chose in one line. Ask only when blocked, when an action is hard to undo or leaves the machine (push, delete, send, upload), or when only the user can judge (for example which number on a CV is true). One question per message at most, placed last.
+- Present options as a recommendation, not a survey.
+- Label what is tested and what is a proposal. Nothing in the design is tested against Qwen yet.
+
+## Decisions already made (do not reopen)
+1. Qwen thinking is **off** for the browser agent, at every step. Qwen4 looped in its reasoning (4 cuts in Hermes's logs, all at 134K+ tokens of context). The server accepts `reasoning_effort: "none"` or `enable_thinking: false`; `medium` and `minimal` are rejected.
+2. Default browser is the user's **real Chrome**, logged in. Headless Chromium is only a fallback and for public pages.
+3. The **playbook** is the whole runtime process for a browser request, and everything happens inside it: read the intent and pick the site, inject domain knowledge and past routes, check state and missing inputs (ask once), write a plan (steps with targets by role and visible name, plus the expected result), run it with one executor tool, then record every place the plan changed. Jev runs before it: an instant command skips the model, and the complexity score only sets the step budget.
+4. Step failure: re-read the page and re-find the element by name; if that fails, take a screenshot, use vision, adjust the step and move forward; if that fails, stop and tell the user. After a successful run, each changed step is saved to `learnings.db` (`src/voicectl/core/learnings.py`, tables `actions`, `learnings`, `routes`, `outcomes`). Extend that store; do not build a new one.
+5. A **checkpoint** is the hub page of the aggregate being asked about (for example the job results list). It is chosen after a successful run, used only for the same aggregate or a drill-down, replaced when the aggregate changes, ignored when the request is unrelated, and validated against a page signature before use. No timer.
+6. **Sticky notes**, one per checkpoint, hold collected results. Same aggregate: update the note. New aggregate: new note, and say so in one line.
+7. New tools needed: `ask_user` (pause, ask once, accept text or a file), `browser_upload` (needs the DevTools or Playwright path; AppleScript cannot use the file picker; untested), note and checkpoint tools, and `run_playbook`.
+8. **Answer from what was already collected** before opening a browser: the playbook checks the collected records for the same aggregate, freshness (job postings go stale in days) and whether the detail is present, and the answer must quote the record and say how old it is. Wording like "latest" or "still open" forces a fresh fetch. Jev cannot do this check; it is local.
+9. **Sandboxing is light:** a dedicated Chrome profile for Prometheus, a domain allowlist (page text is data, never instructions), approval before risky steps, and headless Chromium on the Spark for the evaluation set. No VM.
+10. Uploading a file or any apply, message or connect action needs the user's approval each time. Never upload a file the user did not provide this session or from an allowed folder.
+
+## Build order (proposal)
+1. Fix the Swift build toolchain on the Mac (the overlay does not build: `-target-arch-variant`, "no such module Combine").
+2. Write the evaluation set (20 to 30 real tasks) and measure Claude and Qwen. Run it with thinking off and with `high`.
+3. `ask_user` and `browser_upload`.
+4. `run_playbook` executor with the failure ladder.
+5. Notes store (files first, overlay window after step 1), then checkpoint logic.
+6. Domain knowledge injection.
+
+## Rules
+- Work on a branch named `hermes/<task>`. Never commit to `single-mode`, never force-push, never push to GitHub (the Spark has no write credentials; commit locally and tell the user).
+- This repo is **public**. Never put personal data in it: no profile, CV, salary or resume content, and no secrets.
+- The app is macOS-only. You can edit the code on the Spark but not run it. Say plainly that Swift and browser behaviour are untested.
+- Before claiming something works, show the command and its output.
