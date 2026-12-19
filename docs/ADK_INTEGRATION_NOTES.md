@@ -72,3 +72,21 @@ After the four fixes `test_phase3.py` reports 4/4, but the MCP browser result is
 - Tool names and arguments in `mcp_browser.py` (`browser_click` with `selector`, `browser_screenshot`,
   `browser_read`) were written from memory. Read the real list with `session.list_tools()` first.
 - Rule: a test that checks only "no exception" is not a pass. Assert on the returned page text.
+
+## Recommendation: drop Playwright MCP, use the repo's own browser backends (proposal, untested)
+Why not MCP:
+- It launches its own fresh Chrome, not the user's logged-in Chrome. That breaks decision 2 (real Chrome by default)
+  and the dedicated-profile plan (decision 9). Pointing it at the real Chrome needs `--cdp-endpoint`, which is what
+  `src/voicectl/agents/devtools.py` already does, plus an extra process in between.
+- The extra hop is hard to debug (same-task connection rule, an unexplained 75 s hang, hard-coded success strings).
+
+What to do instead:
+1. In `google_adk_agent.py`, make `_get_browser_backend()` return `default_browser(config)` from `agents/browser.py`
+   (it currently returns `None`).
+2. Wrap each backend method (goto, read, click, type, screenshot) as a plain ADK `FunctionTool`. No subprocess.
+3. Return real results (page text or an error) and make the test assert on them.
+4. Use the DevTools path for `browser_upload`.
+5. Use Playwright only headless on the Spark for the evaluation set, never against the user's Chrome.
+
+Not yet done: nobody has run `devtools.py` or `chrome.py` in this work, and none of it is tested against Qwen.
+First step: run the existing DevTools backend once against Chrome and see whether it works.
