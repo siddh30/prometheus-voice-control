@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import AsyncExitStack
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
@@ -31,6 +32,7 @@ class MCPBrowserClient:
             mcp_server_path: Path to the MCP server executable
         """
         self.session: ClientSession | None = None
+        self._stack: AsyncExitStack | None = None
         self.connected = False
         self.mcp_server_path = mcp_server_path or "@playwright/mcp"
 
@@ -39,23 +41,27 @@ class MCPBrowserClient:
         if self.connected:
             return
 
+        stack = AsyncExitStack()
         try:
-            # Create stdio client for MCP
             server_params = StdioServerParameters(
                 command="npx",
                 args=["-y", self.mcp_server_path],
             )
-
-            async with stdio_client(server_params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    self.session = session
-                    await session.initialize()
-                    self.connected = True
-                    log.info("Connected to MCP browser server")
-
+            # Keep the stdio process and session open for the client's lifetime;
+            # close() unwinds the stack. (Leaving the `async with` blocks here
+            # closed the connection before the first tool call.)
+            read, write = await stack.enter_async_context(stdio_client(server_params))
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
         except Exception as e:
+            await stack.aclose()
             log.error("Failed to connect to MCP server: %s", e)
             raise
+
+        self._stack = stack
+        self.session = session
+        self.connected = True
+        log.info("Connected to MCP browser server")
 
     async def navigate(self, url: str) -> str:
         """Navigate to a URL.
@@ -182,8 +188,9 @@ class MCPBrowserClient:
 
     async def close(self) -> None:
         """Close the connection."""
-        if self.session:
-            await self.session.__aexit__(None, None, None)
+        if self._stack:
+            await self._stack.aclose()
+            self._stack = None
         self.connected = False
         self.session = None
         log.info("Closed MCP browser connection")

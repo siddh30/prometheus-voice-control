@@ -45,7 +45,6 @@ class PhoenixTracer:
         # Create OTLP exporter
         exporter = OTLPSpanExporter(
             endpoint=f"{self.endpoint}/v1/traces",
-            insecure=True,  # Phoenix typically runs on HTTP
         )
 
         # Add span processor

@@ -2,9 +2,9 @@
 # Uses local vLLM endpoint for Qwen4-35B-A3B model
 
 model_list:
-  - model_name: qwen4-35b-a3b
+  - model_name: Qwen4-35B-A3B
     litellm_params:
-      model: openai/qwen4-35b-a3b
+      model: openai/Qwen4-35B-A3B
       api_base: http://localhost:8000/v1
       api_key: not-needed
       temperature: 0
@@ -19,9 +19,9 @@ router_settings:
 
 # Fallback configuration (if local model fails)
 fallbacks:
-  - model_name: qwen4-35b-a3b-fallback
+  - model_name: Qwen4-35B-A3B-fallback
     litellm_params:
-      model: openai/qwen4-35b-a3b
+      model: openai/Qwen4-35B-A3B
       api_base: http://localhost:8000/v1
       api_key: not-needed
       temperature: 0

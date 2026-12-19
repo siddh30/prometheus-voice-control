@@ -47,7 +47,7 @@ class PrometheusBrowserAgent:
 
     def _setup_litellm(self) -> None:
         """Configure LiteLLM to use the local vLLM endpoint."""
-        model_name = self.config.get("agent.model", "qwen4-35b-a3b")
+        model_name = self.config.get("agent.model", "Qwen4-35B-A3B")
 
         # Configure LiteLLM
         litellm.model_list = [

@@ -13,7 +13,7 @@ The Phase 3 code was written on the Spark and had never been executed. **It did 
 
 After the fix the test script imports cleanly and reaches its four checks.
 
-## Still failing (not fixed here, each needs its own change)
+## Failed on the first run, fixed in the second commit (test_phase3.py then reports 4/4)
 1. **LiteLLM check: model name case.** The server's only valid name is `Qwen4-35B-A3B` (see `GET /v1/models`).
    The code and `config/litellm_config.yaml` use `qwen4-35b-a3b`. vLLM names are case-sensitive and the
    error was: `The model qwen4-35b-a3b does not exist. Valid aliases: Qwen4-35B-A3B`.
@@ -58,3 +58,17 @@ After the fix the test script imports cleanly and reaches its four checks.
    branch name** in any instructions for the user.
 7. Placeholder classes that return fake success strings ("Navigated to ...") hide missing work. Raise
    `NotImplementedError` instead so tests fail loudly.
+
+## Open problem: the MCP browser check passes without proving anything
+After the four fixes `test_phase3.py` reports 4/4, but the MCP browser result is **not trustworthy**:
+- `MCPBrowserClient.navigate()` ignores the tool result and always returns `"Navigated to <url>"` unless an
+  exception is raised, so it cannot report a failed navigation. The same is true of `click`, `type_text`.
+- Calling `session.call_tool("browser_navigate", ...)` directly (one task, no wrappers) connected, then did not
+  return for 75 seconds, with a Playwright Chrome window open. Cause unknown (unverified guesses: the browser
+  waiting on something, or a Python 3.14 / mcp 2.3.0 issue). The test script's own call returned quickly, so the
+  behaviour is inconsistent; reproduce before trusting it.
+- The stdio connection must be opened and closed **in the same asyncio task** (anyio cancel scopes). Wrapping
+  `connect()` and `close()` in separate `asyncio.wait_for(...)` calls hung forever.
+- Tool names and arguments in `mcp_browser.py` (`browser_click` with `selector`, `browser_screenshot`,
+  `browser_read`) were written from memory. Read the real list with `session.list_tools()` first.
+- Rule: a test that checks only "no exception" is not a pass. Assert on the returned page text.

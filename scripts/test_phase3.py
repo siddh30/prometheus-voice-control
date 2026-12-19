@@ -30,7 +30,7 @@ async def test_litellm():
 
         # Test a simple completion
         response = litellm.completion(
-            model="openai/qwen4-35b-a3b",
+            model="openai/Qwen4-35B-A3B",
             messages=[{"role": "user", "content": "Hello, are you working?"}],
             api_base="http://localhost:8000/v1",
             api_key="not-needed",
@@ -73,7 +73,7 @@ async def test_slot_router():
     print("\nTesting slot router...")
 
     try:
-        config = Config()
+        config = Config(raw={})
         router = SlotRouter(config)
 
         # Test complexity estimation
