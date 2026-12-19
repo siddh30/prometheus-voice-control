@@ -41,7 +41,6 @@ struct OverlayView: View {
     /// The card at its natural height (snapshots measure this to prove it fits the window).
     var card: some View {
         VStack(spacing: 12) {
-            if let g = model.gesture { GestureBar(status: g) }     // the Gstrl gesture bar, part of this card
 
             if model.route == "agent" || model.mode == "agent", let s = model.session, model.isActive {
                 Text(s).font(.system(size: 9, weight: .medium, design: .rounded)).tracking(1.2)
@@ -420,75 +419,6 @@ struct FeedbackBar: View {
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.10)))
                 .onAppear { DispatchQueue.main.async { focused = true } }
-            }
-        }
-    }
-}
-
-/// What the Gstrl gesture app reports ("on|left|right|countdown start|duration|label"): switched on, which hands are in view,
-/// a running countdown (seconds since 1970, 0 for none) and its label ("👌 Enter…", "✅ Enter sent").
-struct GestureStatus: Equatable {
-    var on: Bool
-    var left: Bool
-    var right: Bool
-    var countdownStart: Date?
-    var duration: Double
-    var label: String
-
-    init?(_ message: String) {
-        let p = message.split(separator: "|", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
-        guard p.count == 6, let start = Double(p[3]), let duration = Double(p[4]) else { return nil }
-        on = p[0] == "1"; left = p[1] == "1"; right = p[2] == "1"
-        countdownStart = start > 0 ? Date(timeIntervalSince1970: start) : nil
-        self.duration = duration
-        label = p[5]
-    }
-}
-
-/// The Gstrl gesture bar, inside the card: a hand at each end that lights up when seen, ON / OFF or the sign being held in
-/// the middle, and a border that fills while a sign counts down.
-struct GestureBar: View {
-    let status: GestureStatus
-    var body: some View {
-        HStack {
-            hand(status.left, .orange)
-            Spacer()
-            center
-            Spacer()
-            hand(status.right, .cyan).scaleEffect(x: -1, y: 1)
-        }
-        .padding(.horizontal, 20)
-        .frame(width: 300, height: 32)
-        .background(Capsule().fill(Color.white.opacity(0.04)))
-        .overlay(countdown)
-        .help(status.on ? "Gestures on: hold 👌 to press Enter. Click ON (or hold ✌️) to switch off" : "Gestures off: click OFF to switch them on")
-    }
-
-    private func hand(_ seen: Bool, _ color: Color) -> some View {
-        Image(systemName: "hand.raised.fill").font(.system(size: 12))
-            .foregroundStyle(seen && status.on ? color : .white.opacity(0.25))
-    }
-
-    private var center: some View {
-        let idle = status.label.isEmpty
-        let text = !status.on ? "OFF" : idle ? "ON" : status.label
-        let color: Color = !status.on ? .white.opacity(0.4) : idle || status.label.hasPrefix("✅") ? .green : .orange
-        return Text(text).font(.system(size: 10, weight: .bold, design: .rounded))
-            .foregroundStyle(color).lineLimit(1).fixedSize()
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(color.opacity(0.8), lineWidth: 1))
-            .contentShape(Rectangle())
-            .onTapGesture {                                      // switch Gstrl (and its camera) on or off
-                DistributedNotificationCenter.default().postNotificationName(.init("com.siddharth.gstrl.toggle"), object: nil,
-                                                                             userInfo: nil, deliverImmediately: true)
-            }
-    }
-
-    @ViewBuilder private var countdown: some View {
-        if let start = status.countdownStart, status.duration > 0 {
-            TimelineView(.animation) { context in
-                let progress = min(1, max(0, context.date.timeIntervalSince(start) / status.duration))
-                Capsule().trim(from: 0, to: progress).stroke(Color.orange.opacity(0.9), lineWidth: 2)
             }
         }
     }

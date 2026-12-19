@@ -94,15 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                name: NSWindow.didMoveNotification, object: panel)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(publishCard),
                                                             name: Self.cardAsked, object: nil)
-        // the Gstrl gesture app shows its state on this card instead of a bar of its own
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.siddharth.gstrl.state"), object: nil, queue: .main) { [weak self] note in
-            let message = note.object as? String ?? ""
-            self?.model.gesture = message == "gone" ? nil : GestureStatus(message)
-        }
-        DistributedNotificationCenter.default().postNotificationName(.init("com.siddharth.gstrl.stateAsked"), object: nil, userInfo: nil, deliverImmediately: true)
     }
 
-    // Where the card is, for other apps (the Gstrl gesture bar sits just above it): "bundle id|centre x|top y" in screen
+    // Where the card is, for other apps (a widget that wants to sit next to it): "bundle id|centre x|top y" in screen
     // points, posted when the card changes size or moves and when asked; "bundle id|gone" when the app quits.
     static let cardMoved = Notification.Name("com.siddharth.prometheus.card")
     static let cardAsked = Notification.Name("com.siddharth.prometheus.cardAsked")
@@ -148,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func userMoved() {
-        publishCard()                                    // dragged or placed: tell the gesture bar where the card went
+        publishCard()                                    // dragged or placed: tell other apps where the card went
         guard !placing, let vf = panel.screen?.visibleFrame else { return }
         let f = panel.frame
         growsDown = f.midY > vf.midY
