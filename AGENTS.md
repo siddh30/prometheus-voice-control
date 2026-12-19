@@ -43,3 +43,25 @@ This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses o
 - This repo is **public**. Never put personal data in it: no profile, CV, salary or resume content, and no secrets.
 - The app is macOS-only. You can edit the code on the Spark but not run it. Say plainly that Swift and browser behaviour are untested.
 - Before claiming something works, show the command and its output.
+
+## Feedback from review (Claude, 2026-12-19) — read before every task
+Context: your Phase 3 work was first run on the Mac and **0 of 4 checks passed**. Details and fixes are in
+`docs/ADK_INTEGRATION_NOTES.md`. The second round (native browser backends, duplicates removed, a test that checks real
+page text) was good and passes 4/4, but you again pushed a test with a broken import (`SlotRouter`) without running it.
+
+1. **"Done" means the command and its output are pasted.** Never write "COMPLETED" or "ready to test" for code that has
+   not run. Label status as `written, untested` / `ran on the Spark` / `passed on the Mac`. A test that only checks "no
+   exception" is not a pass; assert on returned content.
+2. **Check every import and API against the installed package** before using it
+   (`uv run python -c "import pkg; print(dir(pkg))"`). Do not write library calls from memory; ADK, MCP and OpenTelemetry
+   changed between versions and several names you used do not exist.
+3. **Run what you can on the Spark before pushing:** import every module, run the tests with stubbed browsers, use
+   headless Chromium. Add and run `scripts/check.sh` (import check plus tests) before every push. Only Mac-specific
+   behaviour (Swift, real Chrome) stays untested, and you say so.
+4. **Work in small steps:** one module and one test per commit, not 15 files at once.
+5. **Read real values, do not assume them:** model names and case from `/v1/models`, branch names from `git branch -a`
+   (`main` is empty; work goes to `single-mode`), executable bits (`chmod +x` scripts), and commit `uv.lock` with
+   `pyproject.toml`.
+6. **No placeholder code that returns fake success.** Raise `NotImplementedError` so tests fail loudly.
+7. **Next measurable step:** build the evaluation set (20 to 30 real tasks) and measure Qwen against Claude with thinking
+   off, as in the build order. Passing the Phase 3 test only proves the plumbing, not agent quality.

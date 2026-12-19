@@ -15,7 +15,8 @@ from pathlib import Path
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from voicectl.agents.google_adk_agent import PrometheusBrowserAgent, SlotRouter
+from voicectl.agents.google_adk_agent import PrometheusBrowserAgent
+from voicectl.agents.slot_router import SlotRouter
 from voicectl.agents.browser import default_browser
 from voicectl.telemetry.phoenix_tracer import setup_phoenix_tracing
 from voicectl.core.config import Config
