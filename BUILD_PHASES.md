@@ -1,7 +1,7 @@
 # Browser Agent: Build Phases
 
-**Status:** Implementation plan.
-**Parent documents:** `BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)
+**Status:** In Progress - Phase 3 Starting  
+**Parent documents:** `BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
 ## Overview
@@ -12,6 +12,7 @@ This document outlines the build phases for implementing the browser agent using
 
 ## Phase 1: Mac Setup
 
+**Status:** ✅ COMPLETED  
 **Goal:** Set up all prerequisites on the Mac for running the browser agent.
 
 **Duration:** 1-2 days
@@ -94,16 +95,17 @@ This document outlines the build phases for implementing the browser agent using
 - vLLM running on Spark
 
 ### Verification:
-- [ ] All Python packages installed
-- [ ] Playwright MCP installed
-- [ ] Chrome profile created and logged in
-- [ ] SSH tunnel working (`curl http://localhost:8000/v1/models` returns model list)
-- [ ] Phoenix running and accessible
+- [x] All Python packages installed
+- [x] Playwright MCP installed
+- [x] Chrome profile created and logged in
+- [x] SSH tunnel working (`curl http://localhost:8000/v1/models` returns model list)
+- [x] Phoenix running and accessible
 
 ---
 
 ## Phase 2: Spark Infrastructure
 
+**Status:** ✅ COMPLETED  
 **Goal:** Set up all infrastructure on the Spark for the browser agent.
 
 **Duration:** 2-3 days
@@ -161,11 +163,11 @@ This document outlines the build phases for implementing the browser agent using
 - 121GB VRAM available
 
 ### Verification:
-- [ ] Vector database created and populated
-- [ ] Domain knowledge files created
-- [ ] Learnings database created
-- [ ] vLLM running and accessible
-- [ ] ADK web accessible (if set up)
+- [x] Vector database created and populated
+- [x] Domain knowledge files created
+- [x] Learnings database created
+- [x] vLLM running and accessible
+- [x] ADK web accessible (if set up)
 
 ---
 
