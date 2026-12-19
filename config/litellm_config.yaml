@@ -1,0 +1,34 @@
+# LiteLLM configuration for Prometheus Voice Control
+# Uses local vLLM endpoint for Qwen4-35B-A3B model
+
+model_list:
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      model: openai/qwen4-35b-a3b
+      api_base: http://localhost:8000/v1
+      api_key: not-needed
+      temperature: 0
+      max_tokens: 4096
+      timeout: 300
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 3
+  retry_after: 5
+  timeout: 300
+
+# Fallback configuration (if local model fails)
+fallbacks:
+  - model_name: qwen4-35b-a3b-fallback
+    litellm_params:
+      model: openai/qwen4-35b-a3b
+      api_base: http://localhost:8000/v1
+      api_key: not-needed
+      temperature: 0
+      max_tokens: 4096
+
+# Telemetry configuration
+telemetry:
+  enabled: true
+  exporter: otlp
+  endpoint: http://localhost:6006  # Phoenix endpoint

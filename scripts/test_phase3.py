@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Test script for Phase 3: Google ADK Integration.
+
+This script tests:
+1. LiteLLM configuration
+2. MCP browser client connection
+3. Basic agent functionality
+4. Phoenix telemetry
+"""
+
+import asyncio
+import sys
+from pathlib import Path
+
+# Add src to path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+from voicectl.agents.google_adk_agent import PrometheusBrowserAgent, SlotRouter
+from voicectl.agents.mcp_browser import MCPBrowserClient
+from voicectl.telemetry.phoenix_tracer import setup_phoenix_tracing
+from voicectl.core.config import Config
+
+
+async def test_litellm():
+    """Test LiteLLM configuration."""
+    print("Testing LiteLLM configuration...")
+
+    try:
+        import litellm
+
+        # Test a simple completion
+        response = litellm.completion(
+            model="openai/qwen4-35b-a3b",
+            messages=[{"role": "user", "content": "Hello, are you working?"}],
+            api_base="http://localhost:8000/v1",
+            api_key="not-needed",
+            temperature=0,
+            max_tokens=100,
+        )
+
+        print(f"✅ LiteLLM test successful!")
+        print(f"Response: {response.choices[0].message.content[:100]}...")
+        return True
+
+    except Exception as e:
+        print(f"❌ LiteLLM test failed: {e}")
+        return False
+
+
+async def test_mcp_browser():
+    """Test MCP browser client."""
+    print("\nTesting MCP browser client...")
+
+    try:
+        client = MCPBrowserClient()
+        await client.connect()
+        print("✅ MCP browser client connected!")
+
+        # Test navigation
+        result = await client.navigate("https://example.com")
+        print(f"Navigation test: {result}")
+
+        await client.close()
+        return True
+
+    except Exception as e:
+        print(f"❌ MCP browser test failed: {e}")
+        return False
+
+
+async def test_slot_router():
+    """Test slot router."""
+    print("\nTesting slot router...")
+
+    try:
+        config = Config()
+        router = SlotRouter(config)
+
+        # Test complexity estimation
+        test_cases = [
+            ("Click the login button", "single"),
+            ("Search for python tutorials", "multi"),
+            ("Compare all the pricing plans and analyze the features", "extended"),
+        ]
+
+        all_passed = True
+        for request, expected in test_cases:
+            complexity = router.estimate_complexity(request)
+            slot = await router.route(request, complexity)
+
+            status = "✅" if complexity == expected else "❌"
+            print(f"{status} '{request[:40]}...' -> {complexity} ({slot})")
+
+            if complexity != expected:
+                all_passed = False
+
+        return all_passed
+
+    except Exception as e:
+        print(f"❌ Slot router test failed: {e}")
+        return False
+
+
+async def test_telemetry():
+    """Test Phoenix telemetry."""
+    print("\nTesting Phoenix telemetry...")
+
+    try:
+        tracer = setup_phoenix_tracing()
+
+        # Create a test span
+        with tracer.start_as_current_span("test_span") as span:
+            span.set_attribute("test", "value")
+            await asyncio.sleep(0.1)
+
+        print("✅ Phoenix telemetry test successful!")
+        print("Check http://localhost:6006 to see the traces")
+        return True
+
+    except Exception as e:
+        print(f"❌ Phoenix telemetry test failed: {e}")
+        return False
+
+
+async def main():
+    """Run all tests."""
+    print("=" * 60)
+    print("Phase 3: Google ADK Integration Tests")
+    print("=" * 60)
+
+    results = []
+
+    # Test LiteLLM
+    results.append(await test_litellm())
+
+    # Test MCP browser
+    results.append(await test_mcp_browser())
+
+    # Test slot router
+    results.append(await test_slot_router())
+
+    # Test telemetry
+    results.append(await test_telemetry())
+
+    # Summary
+    print("\n" + "=" * 60)
+    print("Test Summary:")
+    print(f"Passed: {sum(results)}/{len(results)}")
+
+    if all(results):
+        print("🎉 All tests passed! Phase 3 implementation is working.")
+    else:
+        print("⚠️  Some tests failed. Check the output above.")
+
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
