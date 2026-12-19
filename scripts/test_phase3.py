@@ -3,7 +3,7 @@
 
 This script tests:
 1. LiteLLM configuration
-2. MCP browser client connection
+2. Native browser backend connection
 3. Basic agent functionality
 4. Phoenix telemetry
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from voicectl.agents.google_adk_agent import PrometheusBrowserAgent, SlotRouter
-from voicectl.agents.mcp_browser import MCPBrowserClient
+from voicectl.agents.browser import default_browser
 from voicectl.telemetry.phoenix_tracer import setup_phoenix_tracing
 from voicectl.core.config import Config
 
@@ -47,24 +47,24 @@ async def test_litellm():
         return False
 
 
-async def test_mcp_browser():
-    """Test MCP browser client."""
-    print("\nTesting MCP browser client...")
+async def test_browser_backend():
+    """Test native browser backend."""
+    print("\nTesting native browser backend...")
 
     try:
-        client = MCPBrowserClient()
-        await client.connect()
-        print("✅ MCP browser client connected!")
+        config = Config(raw={})
+        browser = default_browser(config)
+        print(f"✅ Browser backend initialized: {type(browser).__name__}")
 
-        # Test navigation
-        result = await client.navigate("https://example.com")
-        print(f"Navigation test: {result}")
+        # Test a simple navigation
+        result = await browser.goto("https://example.com")
+        print(f"Navigation test: {result[:100]}...")
 
-        await client.close()
+        await browser.close()
         return True
 
     except Exception as e:
-        print(f"❌ MCP browser test failed: {e}")
+        print(f"❌ Browser backend test failed: {e}")
         return False
 
 
@@ -133,8 +133,8 @@ async def main():
     # Test LiteLLM
     results.append(await test_litellm())
 
-    # Test MCP browser
-    results.append(await test_mcp_browser())
+    # Test browser backend
+    results.append(await test_browser_backend())
 
     # Test slot router
     results.append(await test_slot_router())
