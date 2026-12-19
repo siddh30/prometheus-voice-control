@@ -3,7 +3,7 @@ import re
 
 from voicectl.api import COMMANDS, EVENTS
 
-DESIGN = pathlib.Path("DESIGN.md").read_text()
+DESIGN = pathlib.Path("docs/DESIGN.md").read_text()
 
 
 def rows(section: str) -> set[str]:

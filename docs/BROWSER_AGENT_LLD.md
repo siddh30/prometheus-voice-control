@@ -1,7 +1,7 @@
 # Prometheus Browser Agent: Low-Level Design (LLD)
 
 **Status:** Implementation details for the browser agent.
-**Parent document:** `BROWSER_AGENT_DESIGN.md` (High-Level Design)
+**Parent document:** `docs/BROWSER_AGENT_DESIGN.md` (High-Level Design)
 **Framework:** Google ADK (Agent Development Kit)
 
 ## Overview

@@ -3,11 +3,11 @@
 This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses or builds the Prometheus browser agent. The user is replacing Claude with this setup. Be a concrete, direct design partner.
 
 ## Where things are
-- `BROWSER_AGENT_DESIGN.md`: the agreed design (flow diagram, tools, safety). Read it before proposing anything.
+- `docs/BROWSER_AGENT_DESIGN.md`: the agreed design (flow diagram, tools, safety). Read it before proposing anything.
 - `docs/domain-knowledge/`: domain knowledge injected into the agent. Start with `career-positioning.md`.
 - `src/voicectl/agents/`: current agent. `browser.py` (tool interface and backends), `chrome.py` (real Chrome via AppleScript, the default), `devtools.py` (Chrome DevTools backend), `screen.py` (screenshots, mouse, keyboard), `runner.py` (the loop).
-- `LOCAL_MODEL_PLAN.md` (branch `hermes/local-model-swap`): your own plan for moving Prometheus onto Qwen.
-- `DESIGN.md`: the app's principles. "One brain" now means one agent and one loop with two replaceable model slots (open question E2); keep "everything is a plugin".
+- `docs/LOCAL_MODEL_PLAN.md` (branch `hermes/local-model-swap`): your own plan for moving Prometheus onto Qwen.
+- `docs/DESIGN.md`: the app's principles. "One brain" now means one agent and one loop with two replaceable model slots (open question E2); keep "everything is a plugin".
 
 ## How to work with the user
 - **Decide, do not ask.** The user wants few follow-up questions. Make small choices yourself (names, locations, defaults) and say what you chose in one line. Ask only when blocked, when an action is hard to undo or leaves the machine (push, delete, send, upload), or when only the user can judge (for example which number on a CV is true). One question per message at most, placed last.
@@ -28,7 +28,7 @@ This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses o
 
 11. **Two replaceable model slots**, `planner` and `fast`, set in config. The agent never names a model. Default: both are the same Qwen4-35B-A3B (no extra memory). A different `fast` model is adopted only if measured faster. Measured: latency is dominated by prefill (about 5K tokens per second), so shrink observations first. See "What was measured" in the design.
 
-**Everything still undecided is in "Open questions and options" at the end of `BROWSER_AGENT_DESIGN.md`. Work through those with the user.**
+**Everything still undecided is in "Open questions and options" at the end of `docs/BROWSER_AGENT_DESIGN.md`. Work through those with the user.**
 
 ## Build order (proposal)
 1. Fix the Swift build toolchain on the Mac (the overlay does not build: `-target-arch-variant`, "no such module Combine").

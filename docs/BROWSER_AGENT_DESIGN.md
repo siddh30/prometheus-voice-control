@@ -1,7 +1,7 @@
 # Prometheus browser agent: High-Level Design (HLD)
 
 **Status:** design with open questions. Only the speed numbers in "What was measured" have been tested; everything else is a proposal and has not been run against Qwen.
-**Context:** moving Prometheus off Claude onto local models served by vLLM on the DGX Spark. Related documents: `LOCAL_MODEL_PLAN.md` and `LLM_CONNECTION_ARCHITECTURE.md` (branch `hermes/local-model-swap`), `DESIGN.md` (app principles), `AGENTS.md` (short brief for working on this).
+**Context:** moving Prometheus off Claude onto local models served by vLLM on the DGX Spark. Related documents: `docs/LOCAL_MODEL_PLAN.md` and `docs/LLM_CONNECTION_ARCHITECTURE.md` (branch `hermes/local-model-swap`), `docs/DESIGN.md` (app principles), `docs/AGENTS.md` (short brief for working on this).
 **How to read this:** decisions are stated plainly. Anything undecided is in **Open questions and options** at the end, each with options, a recommendation and how to decide it. Work through those with Hermes.
 
 ## Agent Framework Decision
@@ -482,8 +482,8 @@ Work through these with Hermes. Each has options, my recommendation, and how to 
 ### E. Platform and process
 **E1. The overlay build.** The Swift overlay fails to build on this Mac (`-target-arch-variant`, "no such module Combine"). This blocks the on-screen notepad and every Swift change. Fix the toolchain first.
 
-**E2. "One brain."** `DESIGN.md` says to keep a single agent rather than a chat model plus a separate doer. Two slots with escalation is a deliberate change of that principle, so update `DESIGN.md` to say what the principle now means (one agent and one loop, two replaceable model slots).
+**E2. "One brain."** `docs/DESIGN.md` says to keep a single agent rather than a chat model plus a separate doer. Two slots with escalation is a deliberate change of that principle, so update `docs/DESIGN.md` to say what the principle now means (one agent and one loop, two replaceable model slots).
 
 **E3. First build step.** Recommendation: the evaluation set plus Phoenix tracing, then the page reader (B1), then `run_playbook` (B4). Decide the first slice of work with Hermes.
 
-**E4. Phase 1 scope for the model swap** (from `LOCAL_MODEL_PLAN.md`): all secondary calls at once, or start with the lowest-risk (memory digests) and widen.
+**E4. Phase 1 scope for the model swap** (from `docs/LOCAL_MODEL_PLAN.md`): all secondary calls at once, or start with the lowest-risk (memory digests) and widen.

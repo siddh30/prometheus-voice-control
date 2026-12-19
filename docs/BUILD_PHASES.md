@@ -1,7 +1,7 @@
 # Browser Agent: Build Phases
 
 **Status:** In Progress - Phase 3 Starting  
-**Parent documents:** `BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
+**Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
 ## Overview

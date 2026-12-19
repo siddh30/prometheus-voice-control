@@ -1,6 +1,6 @@
 """Playbook engine: Plan, StepExecutor, FallbackLadder.
 
-Implements the playbook runtime from BROWSER_AGENT_DESIGN.md:
+Implements the playbook runtime from docs/BROWSER_AGENT_DESIGN.md:
 - Plan: ordered steps, each with an action, a target (role + visible name),
   and an expected result to verify.
 - StepExecutor: runs steps in plain code against a BrowserBackend,

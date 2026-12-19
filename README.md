@@ -141,7 +141,7 @@ sequenceDiagram
     E-->>A: cancel, the new request becomes the instruction
 ```
 
-Full design, memory model, safety and the extension points: **[DESIGN.md](DESIGN.md)**.
+Full design, memory model, safety and the extension points: **[DESIGN.md](docs/DESIGN.md)**.
 
 ## Requirements
 
@@ -243,7 +243,7 @@ scripts/release.sh "what changed"   # freeze the current code as the version you
 - A skill: `.claude/skills/<name>/SKILL.md`
 - A mode, STT/TTS engine or browser backend: register it by name and select it in `config.yaml`
 
-Details and the extension table are in [DESIGN.md](DESIGN.md).
+Details and the extension table are in [DESIGN.md](docs/DESIGN.md).
 
 ## Known limits
 
