@@ -1,4 +1,5 @@
 import asyncio
+import types
 
 import numpy as np
 
@@ -323,6 +324,46 @@ def test_transcripts_that_are_not_speech_are_dropped():
     assert c("Can you open Obvious by Chris Brown?") == "Can you open Obvious by Chris Brown?"
     assert c("thank you") == "thank you" and c("bye") == "bye" and c("Prometheus open Gmail", hint="Prometheus") == "Prometheus open Gmail"
     assert c("Café near Zürich") == "Café near Zürich"
+
+
+def test_whisper_gets_the_vocabulary_as_its_prompt_and_known_mishearings_are_fixed(monkeypatch):
+    import sys, types
+    from voicectl.stt.openai_api import OpenAIBackend
+    seen, said = {}, []
+    class T:
+        def create(self, **kw): seen.update(kw); return types.SimpleNamespace(text=said[-1])
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=lambda: types.SimpleNamespace(audio=types.SimpleNamespace(transcriptions=T()))))
+    stt = OpenAIBackend(Config({"stt": {"hotwords": ["Claude Code", "Claude", "GitHub"],
+                                        "corrections": {"cloud code": "Claude Code", "clod code": "Claude Code", "clod": "Claude"}}}))
+    hear = lambda text: (said.append(text), stt.transcribe(np.zeros(1600, "float32"), 16000))[1]
+    assert hear("Open cloud code") == "Open Claude Code" and seen["prompt"] == "Claude Code, Claude, GitHub"
+    assert hear("ask Clod Code to fix it") == "ask Claude Code to fix it" and hear("tell clod hi") == "tell Claude hi"
+    assert hear("save it to the cloud") == "save it to the cloud" and hear("clodhopper") == "clodhopper"
+    assert hear("Claude Code, Claude, GitHub") == ""                     # the prompt said back on silence is not speech
+    stt.config = Config({"stt": {"openai": {"model": "gpt-4o-transcribe"}, "hotwords": ["Claude"]}})
+    seen.clear(); hear("hi")
+    assert "prompt" not in seen                                           # the gpt-4o models would say the prompt back
+
+
+def test_your_own_words_from_env_join_the_vocabulary_and_the_shipped_corrections_fix_claude_md(monkeypatch):
+    import pathlib, yaml
+    from voicectl.stt.base import correct, vocabulary
+    monkeypatch.setenv("STT_HOTWORDS", "Launchpad, dev space ,")
+    assert vocabulary(Config({"stt": {"hotwords": ["Claude"]}}), "hint") == ["hint", "Claude", "Launchpad", "dev space"]
+    shipped = Config(yaml.safe_load(pathlib.Path("config.yaml").read_text()))   # not load_config: it would load .env into the tests
+    assert correct("Instead of cloud.md, use Cloud Code", shipped) == "Instead of CLAUDE.md, use Claude Code"
+    assert correct("open the Confidence page", shipped) == "open the Confluence page" and correct("I have confidence", shipped) == "I have confidence"
+
+
+async def test_each_dictation_ends_with_a_space_so_the_next_one_does_not_run_into_it():
+    from voicectl.modes.dictate import DictateMode
+    typed = []
+    m = DictateMode.__new__(DictateMode)
+    m.ctx = types.SimpleNamespace(bus=EventBus())
+    m.typer = types.SimpleNamespace(type=typed.append)
+    for said in ["Can you set the virtual environment for", "Generative UI repo as well.", "line\n"]:
+        await m.handle(said)
+    assert "".join(typed) == "Can you set the virtual environment for Generative UI repo as well. line\n"
 
 
 def test_farewells_are_warm_varied_and_fit_what_was_said():
