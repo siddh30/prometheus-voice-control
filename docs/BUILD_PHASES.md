@@ -1009,6 +1009,48 @@ Phase 6 verified the code works with synthetic tasks and text-based testing. Pha
 - vLLM running on Spark
 - Phoenix running on both Mac (UI) and Spark (collector/analysis)
 
+### Deployment Automation
+
+**One command to set up everything:**
+```bash
+uv run scripts/deploy_mac_app.py
+```
+
+**What this sets up:**
+1. ✅ vLLM server on Spark (Qwen4-35B-A3B)
+2. ✅ Phoenix dual setup (Mac UI + Spark collector + SSH tunnel)
+3. ✅ Verification of all services
+4. ✅ Configuration instructions
+
+**The script:**
+- Connects to Spark via SSH
+- Starts vLLM if not already running
+- Starts Phoenix collector on Spark
+- Establishes SSH reverse tunnel (Mac → Spark)
+- Starts Phoenix UI on Mac
+- Verifies all services are responding
+- Shows configuration and next steps
+
+**Production workflow:**
+```bash
+# On Mac - one command to set up everything
+uv run scripts/deploy_mac_app.py
+
+# Then run the app
+uv run voicectl
+
+# Use Ctrl+F10 to activate voice mode
+```
+
+**For development/testing:**
+```bash
+# Set up Phoenix only (faster, no vLLM)
+uv run scripts/setup_phoenix_mac.py
+
+# Set up Phoenix + vLLM manually
+# (see scripts/deploy_mac_app.py for commands)
+```
+
 ### Verification Checklist
 - [ ] Voice loop works end-to-end
 - [ ] 10+ real websites tested successfully
