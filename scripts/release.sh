@@ -3,7 +3,7 @@
 #   scripts/release.sh "what changed"
 #
 # Why: your app runs from a snapshot, so in-progress edits and test runs here can never change it under you.
-# Releases:  ~/Library/Application Support/VoiceControl/releases/<time>/   (last 5 kept; "current" points at the live one)
+# Releases:  ~/Library/Application Support/VoiceControl/releases/v1, v2, v3 ...   (last 5 kept; "current" points at the live one)
 # Your data: ~/Library/Application Support/VoiceControl/data/             (memory, voice cache, logs: survives every release)
 # Roll back: point "current" at an older release and rebuild:  scripts/build_app.sh "<that release folder>"
 set -e
@@ -17,7 +17,11 @@ fi
 [ "$VOICECTL_RELEASE_CHECK_ONLY" = "1" ] && { echo "guard ok"; exit 0; }
 BASE="$HOME/Library/Application Support/VoiceControl"
 TS="$(date +%Y%m%d-%H%M%S)"
-REL="$BASE/releases/$TS"
+# Versions are v1, v2, v3 ... (counter in $BASE/VERSION; older timestamp-named releases are left as they are)
+N=$(( $(cat "$BASE/VERSION" 2>/dev/null || echo 0) + 1 ))
+VER="v$N"
+REL="$BASE/releases/$VER"
+[ -e "$REL" ] && { echo "$REL already exists" >&2; exit 4; }
 NOTE="${1:-no note}"
 mkdir -p "$REL" "$BASE/data" "$BASE/phoenix_data"
 
@@ -61,8 +65,9 @@ echo "6/6 the app, pointed at this release"
 "$SRC/scripts/build_app.sh" "$REL"
 
 ln -sfn "$REL" "$BASE/current"
-echo "$TS  $NOTE" >> "$BASE/RELEASES.log"
+echo "$N" > "$BASE/VERSION"
+echo "$TS  $VER  $NOTE" >> "$BASE/RELEASES.log"
 ls -1dt "$BASE"/releases/* | tail -n +6 | xargs -I{} rm -rf "{}" 2>/dev/null || true
 echo
-echo "Released $TS: $NOTE"
+echo "Released $VER ($TS): $NOTE"
 echo "Quit the running Voice Control (if open) and open it again to use it."

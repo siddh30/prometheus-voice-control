@@ -834,6 +834,15 @@ separate ADK model key, denial cache, test-suite regression) were verified on th
 **Goal:** Try the corrected agent for real on the Mac: the voice loop through the live app, real websites, logged-in sites, approvals, interrupt, and Phoenix. The user does the hands-on parts; Claude re-runs the scripted checks and records results here.  
 **Prerequisite:** read `docs/MAC_RUNTIME_CONTEXT.md`. The live app runs a frozen snapshot, so a release must be cut before the voice loop can use the ADK agent.
 
+**Scripted results on the Mac, 2026-12-20 (Claude; real Qwen via tunnel, real headless Playwright, text-driven, `agent.backend=adk` set in memory only, `config.yaml` untouched)**
+- [x] Read-only task on the local fake site: correct answer (title and company), 4.4 s.
+- [x] Risky click, **Deny**: nothing was submitted, the status stayed PENDING, and the agent said it was blocked. In one run the model asked for approval on a blank `browser_type ... submit` before the click, so the gate caught that too. Both runs ended correctly.
+- [x] Risky click, **Approve**: the click ran and the page changed PENDING to SUBMITTED, 5.9 s. One approval prompt only (no double prompt).
+- [x] Interrupt while an approval was pending (turn cancel + shielded `interrupt()`, the pattern in `modes/prometheus.py`): the approval was resolved to denied, the browser stayed usable, and the follow-up turn worked.
+- [x] Phoenix: the `voicectl` project received traces (89 total at check time).
+- [ ] **Gap found:** after an interrupt the agent publishes no `state: idle` (last state stayed `acting`). Check whether the widget keeps showing WORKING after Esc in the live app; if it does, publish idle in the agent's cancel path.
+- [ ] Not done, needs the user: voice loop (needs a release), widget checklist / step line / approval buttons, logged-in sites (LinkedIn, Gmail), the real Esc hotkey.
+
 **Hands-on checklist (carried over from Phase 6)**
 - [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply), in the live app after a release
 - [ ] Widget shows the checklist, the current step and `WORKING` while the agent acts (depends on Phase 6 item E)
