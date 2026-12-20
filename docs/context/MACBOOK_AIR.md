@@ -1,0 +1,49 @@
+# MacBook Air: what changed, and what to clean up there
+
+For the session or person working on the MacBook Air. The Mac mini is the main machine (stable app, release snapshots,
+the code was changed there). The Air has its own copy of the repo, its own app and its own SSH setup. Read this after
+`git pull`. No usernames, addresses or keys are in this file (the repo is public).
+
+## 1. Code changes made on the Mac mini (2026-12-20)
+| Change | File | Why |
+|---|---|---|
+| Build with Xcode's Swift, not whatever `swift` is first on PATH | `scripts/build_app.sh` | A swiftly toolchain on PATH was older than Xcode's SDK and could not read it (errors about an unknown target argument and a missing Combine module). The script now always uses Xcode's own Swift. **The Air may have the same swiftly setup.** |
+| Stop rejecting transcripts that contain `.com` or `www.` | `src/voicectl/stt/openai_api.py` (`HALLUCINATIONS`) | "order me a pizza on google.com" was heard correctly by Whisper, then dropped as a hallucination, so the voice loop did nothing after "transcribing". Subtitle phrases and a lone "you" are still dropped. |
+| Docs regrouped into folders, paths rewritten | `docs/` | See `docs/README.md`. `DESIGN.md`, `INSTALLATION.md` and `docs/domain-knowledge/` did not move (code and tests read them). |
+| Ignore `*.bak` and `scripts/spark-launcher/` | `.gitignore` | `deploy.sh` leaves `config.yaml.bak`; the launcher lives in its own private repo. |
+| New context docs and `scripts/export_context.sh` | `docs/context/`, `docs/hermes/HERMES_HANDOFF.md` | Hand-off material for Hermes and for this machine. |
+
+**Not changed on purpose:** `config.yaml` is written per machine by `scripts/deploy.sh` (on the mini it now has
+`agent.backend: adk` and `browser.backend: playwright`). Do not copy the mini's `config.yaml` over the Air's, and do not
+commit it unless the user asks.
+
+## 2. Outside the repo (the Air needs these too)
+- **Spark Launcher** now lives in its own private repo, `siddh30/spark-launcher` (the script, an SSH config sample and a README
+  with install and update steps). The Air should clone it and rebuild the launcher app from it.
+- **SSH config:** the `spark` entry picks the LAN name at home and the Tailscale name away, and both names share one host
+  key. The Air's own key must be authorized on the Spark once, at home. Never copy private keys between Macs.
+- **Tailscale** must be signed in with the same account for the away path. The Air is already on the tailnet.
+
+## 3. Clean-up to do on the Air
+1. Park any local edits, confirm the branch is `single-mode`, then pull with rebase.
+2. Check which Swift is first on PATH. If it is a swiftly toolchain, that is fine now, but never run a manual Swift build in
+   `overlay/` with it.
+3. Delete the old overlay build output so the next build starts clean.
+4. Look for duplicate or stale copies of Spark Launcher and Voice Control anywhere on the disk. Keep one of each in
+   `~/Applications` and delete the rest. A stale copy is why the launcher looked different from the mini's.
+5. Rebuild the launcher from the private repo and check that its script is identical to the mini's.
+6. Trust the local signing certificate (one password prompt), then rebuild the app or cut a release with `scripts/deploy.sh`.
+7. Remove leftovers: `config.yaml.bak`, scratch copies of the launcher script and SSH config in the home folder, and old
+   release snapshots beyond the last five.
+8. Re-grant macOS permissions if asked (Microphone, Accessibility, Input Monitoring, Screen Recording).
+
+## 4. How to tell it worked
+- The git log shows the build-script and speech-to-text commits.
+- SSH to the Spark works the same at home and on a phone hotspot.
+- The model server health check through the tunnel answers 200.
+- The tests pass.
+- Saying "order me a pizza on google.com" no longer logs `whisper returned nothing usable`.
+
+## 5. Known open problem (do not fix it on the Air)
+After the transcript is accepted, the browser plan fails at step 1 because the planner's "expected text" is a description,
+not text on the page. That is agent logic and belongs to Hermes: see `docs/hermes/HERMES_HANDOFF.md`.

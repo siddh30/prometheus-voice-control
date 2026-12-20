@@ -30,3 +30,7 @@ overlay/.build/
 
 # tool output
 graphify-out/
+
+# local backups and the private launcher repo (lives at github.com/siddh30/spark-launcher)
+*.bak
+scripts/spark-launcher/
