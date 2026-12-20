@@ -1177,6 +1177,31 @@ asyncio.run(test())
 
 ---
 
+## Phase 7.5: Orchestration hardening (inspired by NVIDIA NOCA)
+
+**Status:** ⏸ NOT STARTED (proposal; nothing here has been run against Qwen)
+**Inspiration:** the control structure below is adapted from **NVIDIA NOCA** (https://github.com/NVIDIA/NOCA, Apache 2.0). We took ideas, not code, and NOCA is not a dependency. Full notes, diagrams and the NOCA-to-Prometheus mapping are in `docs/NOCA_REFERENCE.md`.
+
+**What we keep from Prometheus (better for a local voice app):** plan once and run steps in code with no model call between steps; `learnings.db`, routes, checkpoints and answering from collected records; the cheap fallback ladder; light sandboxing. NOCA's per-step model executors, tool profiles, model router, VM sandbox and event store are skipped.
+
+### Deliverables
+1. **One owner of state and approval.** Today `StepExecutor.run` only checks approval for `click` and `type`, which is the root of the `submit` bypass and the per-element key collisions. Route every state-changing action through the single step callback; no wrapper-only paths. Treat any non-read-only browser call as approval-required unless whitelisted.
+2. **Approval scoped to the exact action.** Approve the specific step (action, target, value). A denial or stale approval authorizes nothing else. Persist the pending request so a crash or timeout never silently approves or loses it.
+3. **Final assessor.** After a plan runs, one fast-slot call with no tools answers, per requirement in the user's request, satisfied / unmet / unknown, citing page text. The orchestrator checks that each cited text really appears in the recorded observations. "Unknown" or an unsupported citation never reports success. Measure the extra call's latency and leniency on the evaluation set before making it mandatory.
+4. **Safe replanning.** Wire the fallback ladder into the plan tool (the Phase 6 strict-xfail specs cover this). Keep the current plan until a replacement validates, and reuse steps that already verified.
+
+### Skipped on purpose
+Planner and executor on different reasoning efforts (thinking is off everywhere by decision), credential separation (local endpoint), per-step model executors (prefill cost).
+
+### Verification Checklist
+- [ ] Strict-xfail specs in `tests/test_plan_approval_spec.py` flip to passing and the xfail marks are removed
+- [ ] No action path reaches the browser without passing the approval callback (test per action type)
+- [ ] Assessor test: a run that completes cleanly but misses a requirement is reported unmet
+- [ ] Assessor test: a fabricated citation is rejected by the orchestrator
+- [ ] Assessor latency and false-accept rate measured on the evaluation set
+
+---
+
 ## Phase 8: Production Deployment
 
 **Status:** ⏸ NOT STARTED (moved here from the old Phase 6; starts after Phase 7 passes)  
@@ -1228,7 +1253,8 @@ asyncio.run(test())
 | Phase 5: Evaluation & Testing | 5-7 days | Phase 4 |
 | Phase 6: Corrections (Mac review fixes) | 1-2 days | Phase 5 |
 | Phase 7: Testing on the Mac | 3-5 days | Phase 6 |
-| Phase 8: Production Deployment | 2-3 days | Phase 7 |
+| Phase 7.5: Orchestration hardening (NOCA-inspired) | 2-3 days | Phase 7 |
+| Phase 8: Production Deployment | 2-3 days | Phase 7.5 |
 
 **Total estimated duration:** 18-26 days (3-4 weeks)
 
