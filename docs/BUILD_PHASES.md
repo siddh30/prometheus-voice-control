@@ -775,6 +775,21 @@ notices. **(untested in the widget; derived from the code)**
 | Unwired modules | `playbook`, `safety_gate`, `page_reader`, `route_matcher`, `screenshot_fallback` and `slot_router` are still not used by `PrometheusBrowserAgent` (grep count 0); only tests import them. | Either wire them into the agent (the plan is what feeds E1) or record in this file why not. Two approval systems exist today; pick one. |
 | E5 | Open. | Record the screen-tools decision in `docs/BROWSER_AGENT_DESIGN.md`. |
 
+**Mac re-verification on `320421a` (Claude, 2026-12-20). The push was red: full suite 334 passed, 2 failed** (`test_stream_turn_emits_checklist_events`, `test_stream_turn_emits_error_events_on_failure` in `tests/test_integration_events.py`). The suite was green (336) before this commit. Do not push with a failing suite; fake the model in those tests instead of calling the real one.
+
+Real run (Qwen through the tunnel, Playwright, a recorder on the bus), so the code is better than the tests suggest:
+
+| Case | Events | Result |
+|---|---|---|
+| Real two-click turn | `state` 4, `step` 4, `result` 1; states `thinking, acting, acting, idle` | **Idle return works.** E2 done. |
+| Browser that always fails | `state` 3, `step` 2, `error` 2 (`Failed to navigate ...`, `Error: simulated failure`); ends `idle` | **`error` events work** (E3 error half). |
+
+New problems found by the real run:
+1. **No `checklist` event at all now.** Before `320421a` an empty one was published; now none is. The widget gets nothing for the checklist card (E1 still open).
+2. **A failing tool makes `stream_turn` raise `RuntimeError` and publishes no `result`.** The caller (`modes/prometheus.py`) sees an exception instead of a spoken answer. Decide: catch it in `stream_turn`, publish `error` plus a short `result`, and yield `Finished`. Add a test for it.
+3. Each failure publishes two `error` events (one from the tool, one from the turn); publish one.
+4. `notice` on the 50-event budget has no test.
+
 Proof wanted with the next push: an event-recorder test that drives `stream_turn` end to end (not `StepExecutor` alone) and asserts the checklist items, the final `idle`/`done` state and an `error` case.
 
 `session` and `cost` are optional; add them only if cheap. Mac re-verification (Claude): run the event-parity test, the full suite, and a
