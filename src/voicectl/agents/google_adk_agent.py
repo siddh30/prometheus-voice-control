@@ -96,6 +96,7 @@ class PrometheusBrowserAgent:
         self._session_row: int | None = None
         self._recap_session: int | None = None
         self._approval: asyncio.Future[bool] | None = None
+        self._current_task: asyncio.Task | None = None  # Track in-flight turn for cancellation
         self.timeline = None
         self.mode_name = "agent"
         self.task = ""
@@ -152,11 +153,18 @@ class PrometheusBrowserAgent:
             return await self.browser.read()
 
         async def browser_click(index: int, description: str) -> str:
-            """Click an element by index."""
+            """Click an element by index. Checks for risky actions and asks for approval if needed."""
+            # Check if this is a risky click
+            if not await self._check_approval("browser_click", {"description": description}):
+                return f"Action not approved: {description}"
             return await self.browser.click(index)
 
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
-            """Type text into an input."""
+            """Type text into an input. Checks for risky actions and asks for approval if needed."""
+            # Check if this is a risky type action (especially if submit=True)
+            blob = f"{text} {'submit' if submit else ''}"
+            if not await self._check_approval("browser_type", {"text": blob}):
+                return f"Action not approved: type {text[:50]}"
             return await self.browser.type(index, text, submit)
 
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
@@ -196,6 +204,8 @@ class PrometheusBrowserAgent:
             api_key="not-needed",
             temperature=0,
             max_tokens=4096,
+            # Disable thinking/reasoning to prevent leakage into final answer
+            reasoning_effort="none",
         )
 
         tools = self._create_tools()
@@ -292,6 +302,58 @@ class PrometheusBrowserAgent:
 
         return approved
 
+    def _strip_reasoning(self, text: str) -> str:
+        """Remove reasoning/thinking text that may have leaked from the model.
+        
+        Looks for common reasoning patterns and removes them.
+        """
+        # Patterns that indicate reasoning text
+        reasoning_patterns = [
+            r"The user is asking",
+            r"I need to",
+            r"Let me",
+            r"I should",
+            r"First, I",
+            r"Actually,",
+            r"Wait,",
+            r"On second thought",
+        ]
+        
+        # Remove lines that start with reasoning patterns
+        lines = text.split('\n')
+        cleaned_lines = []
+        skip_until_period = False
+        
+        for line in lines:
+            line_lower = line.lower().strip()
+            
+            # Check if this line starts with a reasoning pattern
+            is_reasoning = any(
+                line_lower.startswith(pattern.lower()) 
+                for pattern in reasoning_patterns
+            )
+            
+            if is_reasoning:
+                # Skip this line and subsequent lines until we hit a clear break
+                skip_until_period = True
+                continue
+            
+            # If we're skipping, look for a clear break (new paragraph or answer start)
+            if skip_until_period:
+                # Break on: empty line, or line that doesn't look like reasoning continuation
+                if not line.strip() or not line_lower.startswith(('the ', 'i ', 'let ', 'first', 'actually', 'wait')):
+                    skip_until_period = False
+                    # Fall through to include this line
+                else:
+                    continue
+            
+            cleaned_lines.append(line)
+        
+        result = '\n'.join(cleaned_lines).strip()
+        
+        # If everything was stripped, return original (safer to show something)
+        return result if result else text
+
     async def run_turn(self, text: str, context: str = "") -> str:
         """Run a turn to completion and return the final text."""
         final = ""
@@ -320,6 +382,9 @@ class PrometheusBrowserAgent:
         self.complexity = complexity
         self.bus.publish("checklist", items=[], summary="", level=complexity)
 
+        # Create a task to track this turn for cancellation
+        self._current_task = asyncio.current_task()
+
         try:
             runner, session_id = await self._ensure_session()
             self.bus.publish("state", state="thinking", mode=self.mode_name)
@@ -340,6 +405,11 @@ class PrometheusBrowserAgent:
                 session_id=session_id,
                 new_message=user_message,
             ):
+                # Check if we've been cancelled
+                if self._current_task and self._current_task.cancelled():
+                    log.info("Turn cancelled by interrupt()")
+                    break
+
                 events.append(event)
 
                 # Yield text deltas
@@ -368,6 +438,9 @@ class PrometheusBrowserAgent:
                         if part.text:
                             final += part.text
 
+            # Strip any leaked reasoning text
+            final = self._strip_reasoning(final)
+
             if publish_result:
                 self.bus.publish("result", text=final)
 
@@ -375,6 +448,7 @@ class PrometheusBrowserAgent:
 
         finally:
             self.task = ""
+            self._current_task = None
 
     async def warm_up(self) -> None:
         """Start the agent now so the first task isn't slow."""
@@ -385,6 +459,12 @@ class PrometheusBrowserAgent:
 
     async def interrupt(self) -> None:
         """Stop the in-flight turn."""
+        # Cancel the current task if one is running
+        if self._current_task and not self._current_task.done():
+            self._current_task.cancel()
+            log.info("Cancelled in-flight turn")
+
+        # Also resolve any pending approval with False
         if self._approval and not self._approval.done():
             self._approval.set_result(False)
 
