@@ -1,7 +1,24 @@
+import gc
 import pytest
 
 from voicectl.api import validate_event
 from voicectl.core.events import EventBus
+
+
+@pytest.fixture(autouse=True)
+def reset_litellm_side_effects():
+    """Reset side effects that importing litellm causes.
+
+    Litellm modifies the garbage collection threshold and registers atexit handlers
+    at import time. These can affect test behavior, especially timing-sensitive tests.
+    """
+    # Save original GC threshold
+    original_threshold = gc.get_threshold()
+
+    yield
+
+    # Restore original GC threshold
+    gc.set_threshold(*original_threshold)
 
 
 @pytest.fixture(autouse=True)
