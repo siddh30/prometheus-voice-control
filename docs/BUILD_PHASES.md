@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
-**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3, B, C and D fixed and verified on the Mac; item A (tests broken by `import litellm`) still open (below); keep `agent.backend: claude` until they are fixed  
+**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3, B, C and D fixed and verified on the Mac; item A (tests broken because `import litellm` loads `.env`; fix: `LITELLM_MODE=PRODUCTION`) still open (below); keep `agent.backend: claude` until they are fixed  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
@@ -694,6 +694,44 @@ Reproduce: `PYTHONPATH=src uv run python -c "import litellm, sys, pytest; sys.ex
 
 Verified fixed on the Mac and still holding: approval, interrupt, reasoning leak, `check.sh` exit code (B), separate ADK
 model key (C).
+
+### Mac review of `c7dd2aa` / `b90a94b` and the real cause of item A (Claude, 2026-12-19)
+**Result: item A is still NOT fixed.** Reproduce command: 2 failed. `pytest tests/test_phase6_fixes.py tests/test_prometheus.py`:
+3 failed. Full suite: 2 failed, 328 passed (`test_narration_is_spoken_in_order_while_the_task_runs`,
+`test_stop_while_working_cancels_and_confirms`). Before Phase 6 it was 324 passed, 0 failed.
+
+- The lazy `import litellm` is not enough: `_setup_litellm()` still runs during the tests, so litellm is still imported.
+- The GC-threshold theory is wrong. Comparing global state before and after `import litellm` shows the GC threshold
+  does not change, so the `conftest.py` fixture has no effect. Remove it unless it is needed for something else.
+
+**Real cause (found by experiment): `import litellm` loads the project's `.env` file into `os.environ`.** That sets
+`TYPESAFE_API_KEY`, so `JevRisk.available()` becomes true (`risk.py` checks that variable) and the risk checker runs in
+tests that do not expect it. Litellm also starts a background thread (`litellm-model-cost-map-refresh`) at import.
+
+| `import litellm`, then `pytest tests/test_prometheus.py` | Result |
+|---|---|
+| env kept | 3 failed |
+| all 7 leaked variables dropped | 18 passed |
+| `TYPESAFE_API_KEY` dropped only | 18 passed |
+| `ANTHROPIC_API_KEY` dropped only | 3 failed |
+| `OPENAI_API_KEY` dropped only | 3 failed |
+| `LITELLM_MODE=PRODUCTION` | **18 passed** |
+
+With `LITELLM_MODE=PRODUCTION` set: `tests/test_phase6_fixes.py` + `tests/test_prometheus.py` = 24 passed, and the
+**full suite = 330 passed, 0 failed**. Litellm skips its `.env` loading in that mode (`litellm/__init__.py` reads
+`LITELLM_MODE`, default `DEV`).
+
+**Fix to make (Hermes, small)**
+1. Set `os.environ.setdefault("LITELLM_MODE", "PRODUCTION")` **before** `import litellm` in
+   `src/voicectl/agents/google_adk_agent.py`, and at the top of `tests/conftest.py`.
+2. Decide whether the app itself should let litellm load `.env`. If the app needs those keys, load them explicitly in one
+   place (the app's own config loader) instead of as a side effect of importing litellm.
+3. Remove the GC-threshold fixture (or justify it).
+4. Done means: the reproduce command above passes **and** `uv run pytest tests/ -q` shows 0 failures. Paste both outputs.
+
+Lesson (also in `docs/HERMES_ENGINEERING_RULES.md`, section 11): diff the real state before and after the suspected
+import (environment, threads, logging, signal handlers) instead of choosing a theory. **When diffing the environment,
+print only variable names, never values**: `.env` files hold API keys.
 
 **Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
 - [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
