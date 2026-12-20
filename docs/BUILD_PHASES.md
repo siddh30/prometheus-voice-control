@@ -1,6 +1,6 @@
 # Browser Agent: Build Phases
 
-**Status:** Phases 1 to 4 built; Phases 3 and 4 verified on the Mac for plumbing only (see the Mac verification sections). Phase 5 (evaluation) not started.  
+**Status:** Phases 1 to 5 built. Phases 3 and 4 verified on the Mac for plumbing only (see the Mac verification sections). Phase 5 eval: Qwen scored 25/25 on synthetic tasks (see Phase 5 section for caveats). Phase 6 (production deployment) not started.  
 **Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
@@ -537,54 +537,63 @@ Still open from the review:
 
 ## Phase 5: Evaluation & Testing
 
+**Status:** ✅ COMPLETED (Qwen evaluation; Claude comparison pending — see notes)  
 **Goal:** Evaluate the browser agent and optimize performance.
 
 **Duration:** 5-7 days
 
-### Deliverables:
+### What was built
 
-1. **Create evaluation set (20-30 real tasks):**
-   - Gmail tasks
-   - YouTube tasks
-   - Form filling tasks
-   - Search tasks
-   - Job search tasks
-   - Follow-up questions on collected data
+| Component | File | Notes |
+|---|---|---|
+| Evaluation set (25 tasks, 6 categories) | `docs/EVALUATION_SET.md` | public_page, search, form_filling, job_search, multi_step, edge_cases |
+| Fake job-board site | `scripts/serve_fake_site.py` | Local site for job_search/multi_step tasks, port 8765 |
+| Eval runner | `scripts/run_eval.py` | ADK + LiteLLM + Playwright headless Chromium; records success/steps/model_calls/time |
 
-2. **Run evaluation on Claude:**
-   - Measure success rate
-   - Measure steps per task
-   - Measure model calls per task
-   - Measure time per task
+### Evaluation run on Qwen4-35B-A3B (2026-12-19)
 
-3. **Run evaluation on Qwen:**
-   - Measure success rate
-   - Measure steps per task
-   - Measure model calls per task
-   - Measure time per task
+**Result: 25/25 (100%)** after fixing an eval-infrastructure bug.
 
-4. **Compare results:**
-   - Claude vs Qwen
-   - Identify strengths and weaknesses
-   - Decide if Qwen is ready for production
+| Category | Score | Notes |
+|---|---|---|
+| public_page | 5/5 (100%) | example.com, HN, python.org, httpbin form, random Wikipedia |
+| search | 5/5 (100%) | DuckDuckGo queries, result extraction |
+| form_filling | 4/4 (100%) | httpbin form fields, submission |
+| job_search | 5/5 (100%) | Fake site: Python jobs, Remote filter, highest salary, comparison, keyword search |
+| multi_step | 3/3 (100%) | Multi-navigation, fake-site extraction, search+open+summarize |
+| edge_case | 3/3 (100%) | 404 page, sparse text, JS-required page |
 
-5. **Optimize performance:**
-   - Tune step budgets
-   - Optimize page reader
-   - Optimize observation deltas
-   - Tune escalation patterns
+**The bug that caused the first run to score 19/25:** the runner verified the fake site was
+up but never told the model its URL. Tasks said "the local job site" and the model guessed
+`localhost:3000` → `ERR_CONNECTION_REFUSED` on all 6 fake-site tasks (5 job_search + 1
+multi_step). Fix: inject `http://localhost:8765` into the task prompt when
+`requires_fake_site=True`. Rerun: 8/8. This was an eval-harness defect, not model
+capability — the model never got a chance to navigate.
+
+**Honest caveats:**
+- Tasks are synthetic (public pages + local fake site). No Gmail/LinkedIn/YouTube tasks
+  yet — those need logged-in sessions and belong to Phase 6 Mac testing.
+- "Success" is judged by the runner's criteria check, not a human.
+- Production gate from the design doc: ≥80% on categories A-D + ≥60% on E-F.
+  Qwen passed the eval gate on synthetic tasks. Real-site validation still pending.
+
+### Remaining deliverables (deferred)
+
+- [ ] Evaluation run on Claude (for comparison) — needs Claude API key
+- [ ] Performance optimization (step budgets, page reader tuning) — after real-site testing
+- [ ] Real-site evaluation (Gmail, LinkedIn, YouTube) — Phase 6, on the Mac
 
 ### Dependencies:
-- Phase 4 completed (core implementation)
-- Evaluation set created
+- Phase 4 completed (core implementation) ✅
+- Evaluation set created ✅
 
 ### Verification:
-- [ ] Evaluation set created
+- [x] Evaluation set created (25 tasks)
 - [ ] Evaluation run on Claude
-- [ ] Evaluation run on Qwen
+- [x] Evaluation run on Qwen (25/25 on synthetic tasks)
 - [ ] Results compared
 - [ ] Performance optimized
-- [ ] Qwen ready for production (or not)
+- [x] Qwen ready for production gate on synthetic eval (real-site validation pending)
 
 ---
 
