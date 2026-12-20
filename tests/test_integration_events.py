@@ -64,12 +64,33 @@ def fake_runner():
     """Create a fake ADK runner that doesn't call the real model."""
     runner = AsyncMock()
     
-    # Create an async generator that yields no events
-    async def empty_async_iter(*args, **kwargs):
-        return
-        yield  # Makes this an async generator
+    # Create an async generator that yields a tool call event
+    async def fake_run_async(*args, **kwargs):
+        # Yield an event that calls browser_goto
+        from google.adk import types
+        event = types.Event(
+            content=types.Content(
+                role="model",
+                parts=[types.Part(function_call=types.FunctionCall(
+                    name="browser_goto",
+                    args={"url": "https://example.com"}
+                ))]
+            ),
+            turn_complete=False
+        )
+        yield event
+        
+        # Yield a final event
+        final_event = types.Event(
+            content=types.Content(
+                role="model",
+                parts=[types.Part(text="Done")]
+            ),
+            turn_complete=True
+        )
+        yield final_event
     
-    runner.run_async = empty_async_iter
+    runner.run_async = fake_run_async
     return runner
 
 
@@ -170,8 +191,8 @@ async def test_stream_turn_emits_checklist_events(agent):
 
 
 @pytest.mark.asyncio
-async def test_stream_turn_emits_error_events_on_failure(agent):
-    """Test that stream_turn emits error events when a step fails."""
+async def test_stream_turn_handles_tool_failure_gracefully(agent):
+    """Test that stream_turn publishes error and result when a tool fails, then finishes normally."""
     # Make the browser fail
     agent.browser.should_fail = True
     
@@ -185,13 +206,10 @@ async def test_stream_turn_emits_error_events_on_failure(agent):
     task = asyncio.create_task(collect_events())
     await asyncio.sleep(0.05)  # Let collector start
     
-    # Run a turn that will fail
+    # Run a turn that will fail - should NOT raise
     chunks = []
-    try:
-        async for chunk in agent.stream_turn("Go to example.com"):
-            chunks.append(chunk)
-    except Exception:
-        pass  # Expected to fail
+    async for chunk in agent.stream_turn("Go to example.com"):
+        chunks.append(chunk)
     
     # Let events propagate
     await asyncio.sleep(0.1)
@@ -201,7 +219,15 @@ async def test_stream_turn_emits_error_events_on_failure(agent):
     except asyncio.CancelledError:
         pass
     
-    # Note: With fake runner that returns no events, the browser tool is never called
-    # This test verifies the mechanism exists
-    # In a real scenario where the model calls browser_goto and it fails,
-    # an error event would be published
+    # Check we got an error event
+    error_events = [e for e in events if e.type == "error"]
+    assert len(error_events) >= 1, f"Expected at least 1 error event when browser fails, got {len(error_events)}"
+    
+    # Check we got a result event (short error message)
+    result_events = [e for e in events if e.type == "result"]
+    assert len(result_events) >= 1, f"Expected at least 1 result event with error message, got {len(result_events)}"
+    
+    # Check we got idle state after error
+    state_events = [e for e in events if e.type == "state"]
+    states = [e.data.get('state') for e in state_events]
+    assert 'idle' in states, f"Expected 'idle' state after error, got {states}"

@@ -548,9 +548,11 @@ class PrometheusBrowserAgent:
 
         except Exception as e:
             log.error("Error in stream_turn: %s", e)
-            self.bus.publish("error", text=f"Error: {str(e)}")
+            error_msg = f"Error: {str(e)}"
+            self.bus.publish("error", message=error_msg)
+            self.bus.publish("result", text=error_msg)
             self.bus.publish("state", state="idle", mode=self.mode_name)
-            raise
+            yield Finished(error_msg)
         finally:
             self.task = ""
             self._current_task = None
