@@ -19,9 +19,9 @@ BASE="$HOME/Library/Application Support/VoiceControl"
 TS="$(date +%Y%m%d-%H%M%S)"
 # Versions are v1, v2, v3 ... (counter in $BASE/VERSION; older timestamp-named releases are left as they are)
 N=$(( $(cat "$BASE/VERSION" 2>/dev/null || echo 0) + 1 ))
+while [ -e "$BASE/releases/v$N" ]; do N=$((N+1)); done   # skip folders left behind by a run that stopped partway
 VER="v$N"
 REL="$BASE/releases/$VER"
-[ -e "$REL" ] && { echo "$REL already exists" >&2; exit 4; }
 NOTE="${1:-no note}"
 mkdir -p "$REL" "$BASE/data" "$BASE/phoenix_data"
 
