@@ -161,7 +161,6 @@ async def test_non_risky_click_needs_no_prompt(tmp_path):
     assert b.actions == [("click", 4)]
 
 
-@pytest.mark.xfail(strict=True, reason="spec: type with submit=True must be gated like a send")
 @pytest.mark.asyncio
 async def test_type_with_submit_asks_approval_and_waits(tmp_path):
     b = RecordingBrowser()
@@ -172,7 +171,6 @@ async def test_type_with_submit_asks_approval_and_waits(tmp_path):
     assert b.actions == [], "denied submit must not run"
 
 
-@pytest.mark.xfail(strict=True, reason="spec: each distinct risky action must be asked separately")
 @pytest.mark.asyncio
 async def test_denying_one_risky_click_does_not_silence_another(tmp_path):
     b = RecordingBrowser()
@@ -188,7 +186,6 @@ async def test_denying_one_risky_click_does_not_silence_another(tmp_path):
 
 # -------------------------------------------------------------- checklist
 
-@pytest.mark.xfail(strict=True, reason="spec: run() must not wipe the checklist with an empty one")
 @pytest.mark.asyncio
 async def test_checklist_never_wiped_after_plan_published(tmp_path):
     b = RecordingBrowser()
@@ -200,7 +197,6 @@ async def test_checklist_never_wiped_after_plan_published(tmp_path):
     assert all(c["items"] for c in checklists), "no later checklist may be empty"
 
 
-@pytest.mark.xfail(strict=True, reason="spec: only pending/in_progress/done/skipped are valid statuses")
 @pytest.mark.asyncio
 async def test_checklist_statuses_valid_even_when_step_fails(tmp_path):
     b = RecordingBrowser()
@@ -220,7 +216,6 @@ async def test_checklist_statuses_valid_even_when_step_fails(tmp_path):
     assert seen <= VALID_STATUSES, f"invalid statuses: {seen - VALID_STATUSES}"
 
 
-@pytest.mark.xfail(strict=True, reason="spec: checklist is updated per step (in_progress then done)")
 @pytest.mark.asyncio
 async def test_checklist_updates_per_step(tmp_path):
     b = RecordingBrowser()
@@ -254,7 +249,6 @@ async def test_generate_plan_parses_plain_json(tmp_path):
     assert [s.action for s in plan.steps] == ["click"]
 
 
-@pytest.mark.xfail(strict=True, reason="spec: models wrap JSON in ``` fences; must be tolerated")
 @pytest.mark.asyncio
 async def test_generate_plan_accepts_code_fenced_json(tmp_path):
     agent, _ = make_agent(tmp_path, RecordingBrowser())
@@ -264,7 +258,6 @@ async def test_generate_plan_accepts_code_fenced_json(tmp_path):
     assert plan.steps[0].target == "Docs"
 
 
-@pytest.mark.xfail(strict=True, reason="spec: unparseable plan must fail loudly, not run a silent read-only plan")
 @pytest.mark.asyncio
 async def test_unparseable_plan_fails_loudly_and_does_nothing(tmp_path):
     b = RecordingBrowser()
@@ -281,7 +274,6 @@ async def test_unparseable_plan_fails_loudly_and_does_nothing(tmp_path):
     assert errored, "user/model must be told the plan failed"
 
 
-@pytest.mark.xfail(strict=True, reason="spec: planning call must disable thinking like the main model call")
 @pytest.mark.asyncio
 async def test_generate_plan_disables_thinking(tmp_path):
     agent, _ = make_agent(tmp_path, RecordingBrowser())
@@ -294,7 +286,6 @@ async def test_generate_plan_disables_thinking(tmp_path):
 
 # ------------------------------------------------------ playbook hygiene
 
-@pytest.mark.xfail(strict=True, reason="spec: remove the shadowed duplicate _verify")
 def test_step_executor_has_exactly_one_verify_definition():
     src = Path(__file__).resolve().parent.parent / "src/voicectl/agents/playbook.py"
     text = src.read_text()
@@ -304,7 +295,6 @@ def test_step_executor_has_exactly_one_verify_definition():
 
 # --------------------------------------------------------- fallback ladder
 
-@pytest.mark.xfail(strict=True, reason="spec: design requires fallback ladder (re-read, re-find) in plan execution")
 @pytest.mark.asyncio
 async def test_missing_element_recovers_via_reread(tmp_path):
     # First read lacks the element, later reads have it (late-rendering page).

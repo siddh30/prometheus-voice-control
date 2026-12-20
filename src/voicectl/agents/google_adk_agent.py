@@ -29,7 +29,7 @@ from google.adk.tools import FunctionTool
 from google.genai import types
 
 from voicectl.agents.browser import BrowserBackend, default_browser
-from voicectl.agents.playbook import Plan, Step, StepExecutor
+from voicectl.agents.playbook import Plan, Step, StepExecutor, FallbackLadder
 from voicectl.agents.risk import JevRisk
 from voicectl.core.config import Config, ROOT
 from voicectl.core.events import EventBus
@@ -65,6 +65,20 @@ RISKY_WORDS = re.compile(
     re.I
 )
 RESET_PHRASES = {"new session", "start over", "forget that", "reset", "reset session", "start a new session"}
+
+
+class PlanGenerationError(Exception):
+    """The model did not return a usable plan. Raised instead of silently
+    substituting a fallback plan."""
+
+
+def _strip_code_fences(text: str) -> str:
+    """Remove markdown ``` fences a model may wrap its JSON in."""
+    text = text.strip()
+    m = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+    if m:
+        return m.group(1).strip()
+    return text
 
 
 class PrometheusBrowserAgent:
@@ -103,6 +117,7 @@ class PrometheusBrowserAgent:
         self._approval: asyncio.Future[bool] | None = None
         self._current_task: asyncio.Task | None = None  # Track in-flight turn for cancellation
         self._denied_actions: set[str] = set()  # Remember denied actions for the current turn
+        self._approved_actions: set[str] = set()  # Remember approved actions for the current turn
         self._current_plan: Plan | None = None  # Current plan being executed
         self.timeline = None
         self.mode_name = "agent"
@@ -113,18 +128,30 @@ class PrometheusBrowserAgent:
 
         self._setup_litellm()
 
+    def _llm_endpoint(self) -> tuple[str, str]:
+        """vLLM endpoint from config; defaults to the local server.
+
+        Keeps api_base/api_key out of the code so they can be pointed
+        somewhere else via agent.adk.api_base / agent.adk.api_key.
+        """
+        return (
+            self.config.get("agent.adk.api_base", "http://localhost:8000/v1"),
+            self.config.get("agent.adk.api_key", "not-needed"),
+        )
+
     def _setup_litellm(self) -> None:
         """Configure LiteLLM to use the local vLLM endpoint."""
         import litellm
 
         model_name = self.config.get("agent.adk.model", "Qwen4-35B-A3B")
+        api_base, api_key = self._llm_endpoint()
         litellm.model_list = [
             {
                 "model_name": model_name,
                 "litellm_params": {
                     "model": f"openai/{model_name}",
-                    "api_base": "http://localhost:8000/v1",
-                    "api_key": "not-needed",
+                    "api_base": api_base,
+                    "api_key": api_key,
                     "temperature": 0,
                     "max_tokens": 4096,
                 },
@@ -156,31 +183,64 @@ class PrometheusBrowserAgent:
         async def plan(goal: str) -> str:
             """Generate a step-by-step plan for the task and execute it."""
             self.bus.publish("state", state="thinking")
-            
-            # Create a plan by calling the model
-            plan_result = await self._generate_plan(goal)
-            
+
+            # Create a plan by calling the model. If the model output cannot
+            # be parsed, fail loudly: no checklist, no browser calls.
+            try:
+                plan_result = await self._generate_plan(goal)
+            except Exception as e:
+                log.error("Plan generation failed: %s", e)
+                self.bus.publish("error", message=f"Could not create a plan: {e}")
+                self.bus.publish("state", state="idle")
+                return f"I could not create a plan for that task: {e}"
+
             # Emit checklist event with the plan items
             self._emit_checklist(plan_result)
-            
+
             # Create approval callback that checks risky actions
             async def check_step_approval(step) -> bool:
                 """Check if a step requires approval and ask the user."""
-                # Build a description for the approval prompt
+                # Build a description for the approval prompt. A type step
+                # with submit must say "submit" so RISKY_WORDS catches it.
                 if step.action.lower() == "click":
                     description = f"Click '{step.target}'"
                 elif step.action.lower() == "type":
                     description = f"Type '{step.value[:50]}' into '{step.target}'"
+                    if step.submit:
+                        description += " and submit"
                 else:
                     description = f"{step.action}: {step.target or step.value}"
-                
+
+                # One key per distinct step: denying one risky action must
+                # not silence a different risky action in the same turn.
+                action_key = f"plan:{step.action}:{step.target}:{step.value}:{step.submit}"
+
                 # Use the existing _check_approval method
-                return await self._check_approval(f"plan_{step.action}", {"description": description})
-            
-            # Execute the plan using StepExecutor.run() with approval callback
-            executor = StepExecutor(self.browser, self.bus, approval_callback=check_step_approval)
-            step_results = await executor.run(plan_result)
-            
+                return await self._check_approval(
+                    f"plan_{step.action}",
+                    {"description": description, "action_key": action_key},
+                )
+
+            # Execute the plan. The fallback ladder re-reads and re-finds
+            # failed steps; every click or type it performs goes through the
+            # same approval callback.
+            ladder = FallbackLadder(self.browser,
+                                    approval_callback=check_step_approval)
+
+            def update_checklist_status(index: int, status: str) -> None:
+                """Keep the checklist card in sync as each step runs."""
+                if 0 <= index < len(self.checklist):
+                    self.checklist[index]["status"] = status
+                    self.bus.publish("checklist",
+                                     items=[dict(item) for item in self.checklist],
+                                     summary=self.plan_summary)
+
+            executor = StepExecutor(self.browser, self.bus,
+                                    approval_callback=check_step_approval,
+                                    ladder=ladder)
+            step_results = await executor.run(plan_result,
+                                              status_callback=update_checklist_status)
+
             # Build summary
             summary_lines = []
             for i, result in enumerate(step_results):
@@ -188,7 +248,7 @@ class PrometheusBrowserAgent:
                     summary_lines.append(f"✓ Step {i+1}: {result.step.action}")
                 else:
                     summary_lines.append(f"✗ Step {i+1}: {result.step.action} - {result.detail}")
-            
+
             self.bus.publish("state", state="idle")
             return "\n".join(summary_lines)
 
@@ -219,8 +279,10 @@ class PrometheusBrowserAgent:
             """Click an element by index. Checks for risky actions and asks for approval if needed."""
             self.bus.publish("step", text=f"click: {description}", done=False)
             self.bus.publish("state", state="acting")
-            # Check if this is a risky click
-            if not await self._check_approval("browser_click", {"description": description}):
+            # Check if this is a risky click. Pass the index so the approval
+            # key is element-specific: denying/approving one element must not
+            # auto-decide a different element later in the same turn.
+            if not await self._check_approval("browser_click", {"description": description, "index": index}):
                 self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
                 return f"Action not approved: {description}"
             try:
@@ -307,10 +369,11 @@ class PrometheusBrowserAgent:
     async def _create_agent(self) -> Agent:
         """Create the ADK agent with browser tools."""
         model_name = self.config.get("agent.adk.model", "Qwen4-35B-A3B")
+        api_base, api_key = self._llm_endpoint()
         llm_model = LiteLlm(
             model=f"openai/{model_name}",
-            api_base="http://localhost:8000/v1",
-            api_key="not-needed",
+            api_base=api_base,
+            api_key=api_key,
             temperature=0,
             max_tokens=4096,
             # Disable thinking/reasoning to prevent leakage into final answer
@@ -395,40 +458,49 @@ Return a JSON object with:
 
 Only return the JSON, no explanation."""
 
-        # Call the model to generate the plan
+        # Call the model to generate the plan. Thinking is disabled (like the
+        # main call) so reasoning text cannot leak into the JSON.
         import litellm
+        api_base, api_key = self._llm_endpoint()
         response = await litellm.acompletion(
             model=f"openai/{self.config.get('agent.adk.model', 'Qwen4-35B-A3B')}",
             messages=[{"role": "user", "content": prompt}],
-            api_base="http://localhost:8000/v1",
-            api_key="not-needed",
+            api_base=api_base,
+            api_key=api_key,
             temperature=0,
+            reasoning_effort="none",
         )
-        
-        # Parse the response into a Plan object
+
+        # Parse the response into a Plan object. On any parsing problem, fail
+        # loudly with PlanGenerationError; never substitute a silent fallback
+        # plan (a broken plan must not look like a completed task).
         import json
+        content = response.choices[0].message.content if response.choices else None
+        if not content:
+            raise PlanGenerationError("Empty response from model")
+        text = _strip_code_fences(content)
         try:
-            content = response.choices[0].message.content if response.choices else None
-            if not content:
-                raise ValueError("Empty response from model")
-            plan_data = json.loads(content)
-            plan = Plan(goal=plan_data["goal"])
-            for step_data in plan_data["steps"]:
-                plan.add(
-                    action=step_data["action"],
-                    target=step_data.get("target", ""),
-                    value=step_data.get("value", ""),
-                    expect=step_data.get("expect", ""),
-                    submit=step_data.get("submit", False),
-                    optional=step_data.get("optional", False),
-                )
-            return plan
-        except Exception as e:
-            log.error(f"Failed to parse plan: {e}")
-            # Return a simple single-step plan as fallback
-            plan = Plan(goal=goal)
-            plan.add("read")
-            return plan
+            plan_data = json.loads(text)
+        except json.JSONDecodeError as e:
+            raise PlanGenerationError(
+                f"Model did not return valid JSON: {e}") from e
+        if not isinstance(plan_data, dict) or "steps" not in plan_data:
+            raise PlanGenerationError(
+                f"Model response is not a plan object: {text[:100]!r}")
+        plan = Plan(goal=plan_data.get("goal", goal))
+        for step_data in plan_data["steps"]:
+            if not isinstance(step_data, dict) or "action" not in step_data:
+                raise PlanGenerationError(
+                    f"Plan step missing 'action': {step_data!r}")
+            plan.add(
+                action=step_data["action"],
+                target=step_data.get("target", ""),
+                value=step_data.get("value", ""),
+                expect=step_data.get("expect", ""),
+                submit=step_data.get("submit", False),
+                optional=step_data.get("optional", False),
+            )
+        return plan
 
     def _emit_checklist(self, plan: Plan) -> None:
         """Emit a checklist event from a Plan object."""
@@ -455,7 +527,13 @@ Only return the JSON, no explanation."""
             })
         
         self.checklist = items
-        self.bus.publish("checklist", items=items, summary=f"Plan for: {plan.goal}")
+        self.plan_summary = f"Plan for: {plan.goal}"
+        # Publish a snapshot: the bus stores data by reference, and later
+        # per-step updates mutate self.checklist in place, so every event
+        # must get its own copies or old events would show new statuses.
+        self.bus.publish("checklist",
+                         items=[dict(item) for item in items],
+                         summary=self.plan_summary)
 
     def _system_prompt(self) -> str:
         base = (ROOT / "prompts" / "agent_prompt.txt").read_text()
@@ -474,21 +552,32 @@ Only return the JSON, no explanation."""
         if not self.config.get("agent.require_approval", True):
             return True
 
-        short = tool_name.split("__")[-1]
         blob = f"{tool_input.get('description', '')} {tool_input.get('text', '')}"
 
         if not RISKY_WORDS.search(blob):
             return True
 
-        # Key on tool_name + element index (what is actually clicked or typed into)
-        # This prevents the model from bypassing by rewriting descriptions
-        element_index = tool_input.get('index', 'unknown')
-        action_key = f"{tool_name}:index_{element_index}"
+        # Key on an explicit action_key when provided (each plan step builds
+        # one), else on tool name + element index (what is actually clicked
+        # or typed into). Distinct actions get distinct keys, so denying one
+        # cannot silence a different one in the same turn.
+        explicit_key = tool_input.get("action_key")
+        action_key = explicit_key \
+            or f"{tool_name}:index_{tool_input.get('index', 'unknown')}"
 
-        # Check if this action was already denied in this turn
+        # A denied action is remembered for the whole turn and never retried.
         if action_key in self._denied_actions:
             log.info("Action already denied in this turn: %s", action_key)
             return False
+
+        # An approved action is only remembered when the caller supplied an
+        # explicit key (the plan tool / fallback ladder). Index-based keys from
+        # the individual browser_click/browser_type tools are NOT cached for
+        # approval: an index can name a different element after a re-read or
+        # navigation, and auto-approving that would bypass the gate.
+        if explicit_key and action_key in self._approved_actions:
+            log.info("Action already approved in this turn: %s", action_key)
+            return True
 
         # Create approval future
         self._approval = asyncio.get_running_loop().create_future()
@@ -504,8 +593,12 @@ Only return the JSON, no explanation."""
         finally:
             self._approval = None
 
-        # Remember denial for this turn
-        if not approved:
+        # Remember the decision for this turn
+        if approved:
+            if explicit_key:
+                self._approved_actions.add(action_key)
+                log.info("Approved action recorded: %s", action_key)
+        else:
             self._denied_actions.add(action_key)
             log.info("Denied action recorded: %s", action_key)
 
@@ -593,8 +686,9 @@ Only return the JSON, no explanation."""
         # Track checklist items as steps execute
         checklist_items: list[dict[str, str]] = []
         
-        # Clear denial cache for new turn
+        # Clear approval memory for new turn
         self._denied_actions.clear()
+        self._approved_actions.clear()
 
         # Create a task to track this turn for cancellation
         self._current_task = asyncio.current_task()

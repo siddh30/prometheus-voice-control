@@ -80,19 +80,16 @@ class StepExecutor:
     """
 
     def __init__(self, browser: BrowserBackend, bus: EventBus | None = None, 
-                 max_steps: int = 20, approval_callback=None):
+                 max_steps: int = 20, approval_callback=None, ladder=None):
         self.browser = browser
         self.bus = bus
         self.max_steps = max_steps
         self.approval_callback = approval_callback  # async (step) -> bool
+        self.ladder = ladder  # FallbackLadder | None, tried when a step fails
 
     @staticmethod
     def _norm(s: str) -> str:
         return re.sub(r"\s+", " ", s).strip().lower()
-
-    def _verify(page_text: str, expected: str) -> bool:
-        """Check if expected text appears in page_text."""
-        return expected.lower() in page_text.lower()
 
     def _find_element(self, page_text: str, target: str) -> int | None:
         """Find an element number by matching the target name in the
@@ -137,78 +134,111 @@ class StepExecutor:
             return True
         return StepExecutor._norm(expect) in StepExecutor._norm(page_text)
 
-    async def run(self, plan: Plan) -> list[StepResult]:
+    async def run(self, plan: Plan, status_callback=None) -> list[StepResult]:
         """Run the whole plan. Returns one StepResult per step.
 
         Stops at the first non-optional failure or when max_steps is hit.
         Checks approval for risky actions (click, type) before executing.
+        A failed step is first handed to the fallback ladder (re-read /
+        re-find); ladder clicks and types go through the same approval
+        callback. Calls status_callback(index, status) as each step moves
+        through in_progress -> done/skipped so the checklist card can
+        follow along; statuses are only pending/in_progress/done/skipped.
         """
         results: list[StepResult] = []
-        page_text = ""
-        
-        # Publish checklist at start
-        if self.bus:
-            self.bus.publish("checklist", items=[], summary="")
-        
+
+        def set_status(index: int, status: str) -> None:
+            if status_callback is not None:
+                status_callback(index, status)
+
+        # Standalone use (no status_callback, e.g. direct StepExecutor tests):
+        # run() owns the checklist card and publishes a pending list up front
+        # and a final summary at the end. When a status_callback is supplied
+        # (the ADK plan tool), the agent owns the checklist and run() stays
+        # quiet so nothing is published twice or wiped.
+        standalone = status_callback is None and self.bus is not None
+        if standalone and plan.steps:
+            self.bus.publish("checklist",
+                             items=[{"text": f"{s.action}: {s.target or s.value}",
+                                     "status": "pending"} for s in plan.steps],
+                             summary="")
+
         for i, step in enumerate(plan.steps[: self.max_steps]):
-            # Publish step start
+            label = f"{step.action}: {step.target or step.value}"
+            set_status(i, "in_progress")
             if self.bus:
-                self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False)
-            
+                self.bus.publish("step", text=label, done=False)
+
             # Check approval for risky actions
             if step.action.lower() in ("click", "type") and self.approval_callback:
                 approved = await self.approval_callback(step)
                 if not approved:
                     error_msg = f"Step {i+1} ({step.action}: {step.target or step.value}) was not approved by user"
                     results.append(StepResult(step=step, ok=False, detail=error_msg))
+                    set_status(i, "skipped")
                     if self.bus:
-                        self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                        self.bus.publish("step", text=label, done=False, failed=True)
                         self.bus.publish("error", message=error_msg)
-                    # Stop execution on denied approval
-                    break
-            
+                    # A denied optional step is skipped; a denied required
+                    # step stops the plan.
+                    if not step.optional:
+                        break
+                    continue
+
             try:
                 page_text = await self._run_one(step)
                 if not self._verify(page_text, step.expect):
                     raise StepFailure(
                         f"Expected '{step.expect}' not found after {step.action}")
                 results.append(StepResult(step=step, ok=True))
-                
-                # Publish step done
+                set_status(i, "done")
                 if self.bus:
-                    self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=True)
+                    self.bus.publish("step", text=label, done=True)
             except StepFailure as e:
+                # Try the fallback ladder (re-read / re-find) before giving up.
+                if self.ladder is not None:
+                    ladder_result = await self.ladder.attempt(step, str(e))
+                    if ladder_result.ok:
+                        results.append(ladder_result)
+                        set_status(i, "done")
+                        if self.bus:
+                            self.bus.publish("step", text=label, done=True)
+                        continue
                 if step.optional:
                     results.append(StepResult(step=step, ok=False, detail=str(e)))
+                    set_status(i, "skipped")
                     log.info("Optional step skipped: %s (%s)", step, e)
                     if self.bus:
-                        self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                        self.bus.publish("step", text=label, done=False, failed=True)
                     continue
                 results.append(StepResult(step=step, ok=False, detail=str(e)))
+                set_status(i, "skipped")
                 if self.bus:
-                    self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                    self.bus.publish("step", text=label, done=False, failed=True)
                     self.bus.publish("error", message=str(e))
                 raise
             except Exception as e:
                 if step.optional:
                     results.append(StepResult(step=step, ok=False, detail=str(e)))
+                    set_status(i, "skipped")
                     if self.bus:
-                        self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                        self.bus.publish("step", text=label, done=False, failed=True)
                     continue
                 results.append(StepResult(step=step, ok=False, detail=str(e)))
+                set_status(i, "skipped")
                 if self.bus:
-                    self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                    self.bus.publish("step", text=label, done=False, failed=True)
                     self.bus.publish("error", message=str(e))
                 raise StepFailure(str(e)) from e
-        
-        # Publish checklist at end
-        if self.bus:
+
+        if standalone:
             done_count = sum(1 for r in results if r.ok)
-            total_count = len(results)
-            self.bus.publish("checklist", 
-                           items=[{"status": "done" if r.ok else "failed", "text": f"{r.step.action}: {r.step.target or r.step.value}"} for r in results],
-                           summary=f"{done_count} of {total_count} steps completed")
-        
+            self.bus.publish("checklist",
+                             items=[{"status": "done" if r.ok else "skipped",
+                                     "text": f"{r.step.action}: {r.step.target or r.step.value}"}
+                                    for r in results],
+                             summary=f"{done_count} of {len(results)} steps completed")
+
         return results
 
 
@@ -230,10 +260,24 @@ class FallbackLadder:
 
     def __init__(self, browser: BrowserBackend,
                  planner: Callable[[Step, str], Any] | None = None,
-                 vision: Callable[[bytes], Any] | None = None):
+                 vision: Callable[[bytes], Any] | None = None,
+                 approval_callback=None):
         self.browser = browser
         self.planner = planner    # async (step, page_text) -> Step | None
         self.vision = vision      # async (png_bytes) -> str description
+        self.approval_callback = approval_callback  # async (step) -> bool
+
+    async def _approve(self, step: Step) -> bool:
+        """A click or type the ladder performs must pass the approval gate.
+
+        If no callback is wired (standalone ladder use) or the action is not
+        click/type, there is nothing to gate.
+        """
+        if self.approval_callback is None:
+            return True
+        if step.action.lower() not in ("click", "type"):
+            return True
+        return await self.approval_callback(step)
 
     async def attempt(self, step: Step, failed_detail: str) -> StepResult:
         """Try the ladder in order. Returns a StepResult."""
@@ -246,6 +290,9 @@ class FallbackLadder:
         executor = StepExecutor(self.browser)
         num = executor._find_element(page, step.target)
         if num is not None:
+            if not await self._approve(step):
+                return StepResult(step=step, ok=False,
+                                  detail="Ladder rung 1: action not approved")
             try:
                 if step.action.lower() == "click":
                     await self.browser.click(num)
@@ -263,11 +310,14 @@ class FallbackLadder:
             try:
                 new_step = await self.planner(step, page)
                 if new_step is not None:
-                    executor2 = StepExecutor(self.browser)
-                    page2 = await executor2._run_one(new_step)
-                    if executor2._verify(page2, new_step.expect or step.expect):
-                        return StepResult(step=new_step, ok=True,
-                                          detail="Rung 2: planner re-picked")
+                    if not await self._approve(new_step):
+                        failed_detail += "; rung 2 action not approved"
+                    else:
+                        executor2 = StepExecutor(self.browser)
+                        page2 = await executor2._run_one(new_step)
+                        if executor2._verify(page2, new_step.expect or step.expect):
+                            return StepResult(step=new_step, ok=True,
+                                              detail="Rung 2: planner re-picked")
             except Exception as e:
                 failed_detail += f"; rung 2 failed: {e}"
 
