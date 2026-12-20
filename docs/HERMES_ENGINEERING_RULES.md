@@ -78,6 +78,33 @@ The failures below are real examples of mistakes to avoid, not hypotheticals.
 - **Report partial results exactly.** If a check was skipped, failed or only partly counted (for example a span was
   "created" but the export was refused), say so; do not count it as a pass.
 
+## 11. Patterns seen across five review rounds (read this when you think you are done)
+What went well: you act on specific feedback quickly, you now separate "verified on the Spark" from "needs the Mac",
+you add tests with your fixes, and three of the last four fixes (`check.sh` exit code, a separate ADK model key, keying
+denials on the element) matched the suggested approach and held up on the Mac.
+
+What keeps going wrong, and what to do about it:
+1. **"Fixed" was declared after running only the file you changed.** A broken-test item was reported fixed because one test
+   file passed alone; the full suite still failed. Always run the **whole** suite (`uv run pytest tests/ -q`) and report the
+   total. If a test still fails on your machine, do not call it "expected" or "macOS-specific" without proof: show why.
+2. **Guessing the cause instead of finding it.** The fix for the broken tests assumed a lazy import in one module would help.
+   The real cause (importing `litellm` at all) was found in five runs by importing one module at a time before pytest.
+   Bisect first (one variable at a time, paste the table), then fix.
+3. **Code that is written but never reached.** The approval check was defined and never called; interrupt did not cancel the
+   turn; thinking was never switched off. After writing any function, find its caller (`grep`), and add a test that goes
+   through the public path (the click tool, the interrupt call), not just the function.
+4. **Fake-backend tests pass while the real model behaves differently.** Denial tests passed with a fake, yet the real model
+   rewrote the description and was asked four times. Run at least one check with the **real Qwen on the Spark** (vLLM is
+   local there) against a local test page. Headless Chromium on the Spark (`playwright install chromium`, untested on
+   aarch64) would let you do this without the Mac.
+5. **Status that is bigger than the evidence.** "4/4 passed" when the gate could not fail, "Problem 4 fixed" when a
+   different item was meant, "ready for Mac testing" with approval not wired. Match the claim to what you ran, use the
+   reviewer's item labels, and list what is still unverified.
+6. **Environment differences.** The Spark and the Mac differ (OS, installed libraries, test order, timing). Where a result
+   could differ, say so and give the exact command for the other machine.
+7. **Changing shared defaults.** A shared config default (`agent.backend`, `agent.model`) was switched to the untested path.
+   Keep the working default until the new path is verified end to end.
+
 ## 9. Pre-push checklist (copy into your reply)
 - [ ] Every import verified against the installed package
 - [ ] Every external name or value read from the real system
