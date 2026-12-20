@@ -29,9 +29,11 @@ ok()   { echo "ok:   $1"; }
 
 app_running() { pgrep -f "Voice Control.app/Contents/MacOS/VoiceControl" > /dev/null; }
 
-preflight() {
-  app_running && fail "Voice Control is running. Quit it first."
-  ok "app is not running"
+preflight() {  # backend [--skip-app-check]   (full quits the app itself, right before the release)
+  if [ "$2" != "--skip-app-check" ]; then
+    app_running && fail "Voice Control is running. Quit it first."
+    ok "app is not running"
+  fi
   security find-identity -v -p codesigning | grep -q "Voice Control Local Signing" || fail "no 'Voice Control Local Signing' certificate: every deploy would reset the app's Accessibility / Input Monitoring grants. Run once: scripts/setup_signing.sh"
   ok "signing certificate present"
   [ -f "$CFG" ] || fail "no $CFG"
@@ -106,20 +108,47 @@ quit_app() {
   ok "app quit"
 }
 
+APP="$HOME/Applications/Voice Control.app"
+
+# Does the installed app carry a different signing identity than the one we build with now? Then its old grants are useless.
+needs_permission_reset() {
+  [ -d "$APP" ] || return 1
+  codesign -dvv "$APP" 2>&1 | grep -q "Authority=Voice Control Local Signing" && return 1
+  return 0
+}
+
+# config + release. Retries once if the app got reopened in the meantime (release.sh exits 3 when it is running).
+do_release() {  # backend note quit-flag
+  cp "$CFG" "$CFG.bak"
+  set_key "$CFG" agent backend "$1"
+  [ "$1" = adk ] && set_key "$CFG" browser backend playwright
+  echo "config: agent.backend=$1$([ "$1" = adk ] && echo ', browser.backend=playwright')  (previous file: $CFG.bak)"
+  rc=0; "$SRC/scripts/release.sh" "$2" || rc=$?
+  if [ $rc -eq 3 ] && [ "$3" = --quit-app ]; then
+    echo "the app was reopened during the deploy; quitting it again and retrying once"
+    quit_app --quit-app
+    "$SRC/scripts/release.sh" "$2"
+  elif [ $rc -ne 0 ]; then
+    exit $rc
+  fi
+}
+
 case "$CMD" in
   full)
-    shift; QUIT=--quit-app; RESET=""
-    for a in "$@"; do case "$a" in --no-quit) QUIT="" ;; --reset-permissions) RESET=1 ;; esac; done
-    # 1. signing identity. If it had to be created/trusted now, the old grants belong to a different identity: reset them.
+    shift; QUIT=--quit-app; FORCE_RESET=""
+    for a in "$@"; do case "$a" in --no-quit) QUIT="" ;; --reset-permissions) FORCE_RESET=1 ;; esac; done
+    # Reset or not is decided here, no flag needed: reset only when the installed app was signed with a different
+    # identity than the one it is about to get (first time, or after the certificate was fixed). Otherwise grants are kept.
+    RESET="$FORCE_RESET"
     security find-identity -v -p codesigning | grep -q "Voice Control Local Signing" || RESET=1
+    needs_permission_reset && RESET=1
     "$SRC/scripts/setup_signing.sh"
-    # 2. app closed (gracefully), 3. stale permission entries cleared when needed
-    quit_app "$QUIT"
-    [ -n "$RESET" ] && reset_permissions
-    # 4. model server + tunnel, 5. preflight + config + release, 6. open
     ensure_model
-    "$0" adk "deploy.sh full"
-    open "$HOME/Applications/Voice Control.app"
+    preflight adk --skip-app-check          # slow checks (tests) first, so the app is closed only right before the release
+    quit_app "$QUIT"
+    if [ -n "$RESET" ]; then reset_permissions; else ok "keeping existing Accessibility / Input Monitoring grants"; fi
+    do_release adk "deploy.sh full" "$QUIT"
+    open "$APP"
     echo
     echo "Voice Control is open. Allow Accessibility / Input Monitoring if asked, then test: dictation, Ctrl+F10 (agent), approval Deny/Approve, Esc mid-turn."
     ;;
@@ -133,11 +162,7 @@ case "$CMD" in
     ;;
   adk|claude)
     preflight "$CMD"
-    cp "$CFG" "$CFG.bak"
-    set_key "$CFG" agent backend "$CMD"
-    [ "$CMD" = adk ] && set_key "$CFG" browser backend playwright
-    echo "config: agent.backend=$CMD$([ "$CMD" = adk ] && echo ', browser.backend=playwright')  (previous file: $CFG.bak)"
-    "$SRC/scripts/release.sh" "${NOTE:-deploy.sh $CMD}"
+    do_release "$CMD" "${NOTE:-deploy.sh $CMD}" ""
     echo
     echo "Next: open Voice Control, press Ctrl+F10. Roll back with: scripts/deploy.sh claude   (or: scripts/deploy.sh rollback)"
     ;;

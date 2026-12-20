@@ -11,11 +11,14 @@ APP="$HOME/Applications/Voice Control.app"
 
 # A stale overlay/.build (made by an older toolchain) fails with "unknown argument '-target-arch-variant'" / "no such module".
 # Retry once from a clean .build (gitignored, regenerated), and never package an old binary silently.
+# Always use Xcode's own Swift: its SDK needs the matching compiler. A swiftly / PATH toolchain that is older than
+# the SDK fails with "unknown argument '-target-arch-variant'" and "no such module 'Combine'".
+SWIFT=/usr/bin/swift
 LOG="$(mktemp)"
-if ! (cd overlay && swift build -c release > "$LOG" 2>&1); then
+if ! (cd overlay && $SWIFT build -c release > "$LOG" 2>&1); then
   echo "swift build failed; retrying from a clean overlay/.build"
   rm -rf overlay/.build
-  (cd overlay && swift build -c release > "$LOG" 2>&1) || { grep -E "error" "$LOG" | head -10 >&2; echo "FAIL: overlay build failed (full log: $LOG)" >&2; exit 1; }
+  (cd overlay && $SWIFT build -c release > "$LOG" 2>&1) || { grep -E "error" "$LOG" | head -10 >&2; echo "FAIL: overlay build failed (full log: $LOG)" >&2; exit 1; }
 fi
 grep -E "Build complete" "$LOG" || true
 BIN=overlay/.build/release/VoiceOverlay
