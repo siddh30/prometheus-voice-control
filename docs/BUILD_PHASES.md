@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
-**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3 fixed and verified on the Mac, items A to D still open (below); keep `agent.backend: claude` until they are fixed  
+**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3, B and C fixed and verified on the Mac; items A and D still open (below); keep `agent.backend: claude` until they are fixed  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
@@ -644,6 +644,26 @@ with the ADK backend and `Qwen4-35B-A3B` selected.
 
 Reported by Hermes as done but not matching what the Mac saw: "check.sh 4/4 passed" (the gate cannot fail), and the
 config revert was labelled "Problem 4" (the real problem 4 is the broken tests, item A).
+
+### Mac re-verification of `532735c` / `90eeb39` (Claude, 2026-12-19)
+| Item | Result | Evidence |
+|---|---|---|
+| B: `check.sh` can fail | ✅ Fixed | Clean run: exit 0 ("4/4"). With the slot router deliberately broken: "3/4", "CHECKS FAILED", exit 1 (break reverted). |
+| C: model key | ✅ Fixed | With `agent.model` still `claude-sonnet-4-6`, ADK used `agent.adk.model` (`Qwen4-35B-A3B`) and answered in 2.3 s. |
+| D: repeated denials | ❌ NOT fixed | A denied "Delete my account" click still published **4 approval events** in one turn on the real model (the click correctly never happened). Likely cause (unverified): `_denied_actions` is keyed on `tool_name:description[:100]`, and the model rewrites the description on every retry, so the key never matches. |
+| A: broken tests | ❌ NOT fixed | `tests/test_prometheus.py` passes alone (18/18 three times), but the full suite still fails 4 tests; before Phase 6 it passed 324/324. Without `tests/test_phase6_fixes.py` the full suite passes 324/324, and `pytest tests/test_phase6_fixes.py tests/test_prometheus.py` fails 2. |
+
+**Still open, for Hermes (both can be fixed and tested on the Spark)**
+- **A.** `test_phase6_fixes.py` imports `google_adk_agent` at collection time, which changes global state that
+  `test_prometheus.py` relies on. The lazy import in `shared.py` only helps when that test file is not in the run.
+  Find which state leaks (do not guess), stop the leak, and run the **full** suite: `uv run pytest tests/ -q`.
+- **D.** Key the denial cache on the tool plus the element index (what is actually clicked or typed into), not on
+  the model-written description. Add a test with a fake browser that retries the same click with different
+  descriptions and asserts exactly one approval event.
+- Paste the commands and output for both. Run the whole suite, not only the file you changed.
+
+Verified fixed on the Mac and still holding: approval (denied click not performed, approved click performed),
+interrupt (turn ends when `interrupt()` is called), reasoning leak (clean one-line answer).
 
 **Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
 - [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
