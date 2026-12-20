@@ -793,6 +793,210 @@ timing check and the full test suite on the Mac, then update this section.
 
 ---
 
+## Phase 7: Real-World Testing & Voice Integration
+
+**Status:** 🚧 IN PROGRESS  
+**Goal:** Test the browser agent with real websites, voice commands, and human interaction.
+
+**Duration:** 3-5 days
+
+### Overview
+
+Phase 6 verified the code works with synthetic tasks and text-based testing. Phase 7 tests the full system end-to-end with:
+- Real websites (not fake job board)
+- Voice commands (microphone input, TTS output)
+- Human-in-the-loop interactions (approvals, interrupts)
+- Logged-in sessions (LinkedIn, Gmail, etc.)
+- Phoenix observability in production
+
+### Testing Categories
+
+#### 1. Voice Loop End-to-End
+**What to test:**
+- Ctrl+F10 hotkey activates listening mode
+- Speech recognition captures commands accurately
+- Agent processes voice commands and executes browser actions
+- TTS speaks the response
+- Conversation context maintained across turns
+- Interrupt (Esc) cancels in-progress actions
+
+**Test scenarios:**
+- "Open example.com" → agent navigates, speaks "I've opened example.com"
+- "Click the link" → agent clicks correct element, speaks result
+- "Stop" → agent cancels current action immediately
+- Multi-turn: "Search for Python jobs" → "Apply the first one" → "Confirm"
+
+**Success criteria:**
+- Voice recognition accuracy >90%
+- Response time <3 seconds for simple commands
+- Interrupt works within 1 second
+- No context loss across 5+ turns
+
+#### 2. Real Website Testing
+**What to test:**
+- Navigation to real sites (not localhost)
+- Element detection on dynamic pages (React, Vue, etc.)
+- Form filling on real sites
+- Search functionality
+- Pagination and infinite scroll
+- Error handling (404s, CAPTCHAs, paywalls)
+
+**Test sites:**
+- example.com (baseline)
+- news.ycombinator.com (dynamic content)
+- github.com (complex UI, logged-in)
+- wikipedia.org (search + navigation)
+- httpbin.org (forms, errors)
+- Real job sites (Indeed, LinkedIn)
+
+**Success criteria:**
+- 95%+ success rate on public sites
+- Graceful error handling on blocked sites
+- Form submission works on httpbin
+- Search results extracted correctly
+
+#### 3. Logged-In Session Testing
+**What to test:**
+- LinkedIn: view profile, search jobs, apply
+- Gmail: read emails, search, compose
+- GitHub: view repos, create issues
+- Twitter/X: view timeline, post
+- Bank/financial sites (read-only checks)
+
+**Setup required:**
+- One-time manual sign-in per site on Mac
+- Playwright profile persistence
+- Cookie/session management
+
+**Success criteria:**
+- Logged-in sessions persist across runs
+- Can perform read operations (view, search)
+- Can perform write operations (post, apply) with approval
+- No accidental data leakage
+
+#### 4. Approval & Interrupt Testing
+**What to test:**
+- Risky actions trigger approval prompts
+- User can approve/deny via voice or hotkey
+- Denied actions don't execute
+- Approved actions execute correctly
+- Interrupt (Esc) cancels pending approvals
+- Approval timeout (default 120s) works
+
+**Test scenarios:**
+- "Delete my account" → prompt → deny → action not executed
+- "Send this email" → prompt → approve → action executed
+- "Click Delete" → prompt → Esc → prompt cancelled
+- Long-running task → Esc → task stops immediately
+
+**Success criteria:**
+- 100% of risky actions prompt for approval
+- Denials prevent execution
+- Approvals execute correctly
+- Interrupt works within 1 second
+- Timeout prevents hanging
+
+#### 5. Phoenix Observability
+**What to test:**
+- Spans appear in Phoenix UI
+- Tool calls traced correctly
+- Error spans captured
+- Performance metrics visible
+- Learning database updates logged
+
+**Verification:**
+- Open http://localhost:6006 in browser
+- Run a task, check spans appear
+- Verify tool call hierarchy
+- Check error traces
+- Confirm learning updates logged
+
+**Success criteria:**
+- 100% of tool calls traced
+- No missing spans
+- Errors properly categorized
+- Performance metrics accurate
+
+### Deliverables
+
+1. **Voice loop working end-to-end**
+   - Hotkey activation
+   - Speech recognition
+   - Agent execution
+   - TTS response
+   - Interrupt handling
+
+2. **Real website testing complete**
+   - 10+ real sites tested
+   - 95%+ success rate
+   - Error handling verified
+
+3. **Logged-in sessions working**
+   - LinkedIn, Gmail, GitHub tested
+   - Session persistence verified
+   - Write operations with approval tested
+
+4. **Approval system verified**
+   - All risky actions prompt
+   - Approve/deny/interrupt work
+   - Timeout works
+
+5. **Phoenix observability confirmed**
+   - Spans visible in UI
+   - Traces complete
+   - Errors captured
+
+### Testing Plan
+
+**Day 1: Voice Loop**
+- Test hotkey activation
+- Test speech recognition accuracy
+- Test TTS output
+- Test interrupt handling
+- Document issues
+
+**Day 2: Real Websites**
+- Test 5 public sites
+- Test 5 dynamic sites
+- Test error handling
+- Measure success rate
+
+**Day 3: Logged-In Sessions**
+- Set up LinkedIn profile
+- Set up Gmail account
+- Test read operations
+- Test write operations with approval
+
+**Day 4: Approval & Interrupt**
+- Test all risky action scenarios
+- Test approval timeout
+- Test interrupt during approval
+- Test interrupt during execution
+
+**Day 5: Phoenix & Final Verification**
+- Verify spans in Phoenix UI
+- Check trace completeness
+- Run full test suite
+- Document results
+
+### Dependencies
+- Phase 6 completed ✅
+- Mac with Chrome and microphone
+- vLLM running on Spark
+- Phoenix running on Mac
+
+### Verification Checklist
+- [ ] Voice loop works end-to-end
+- [ ] 10+ real websites tested successfully
+- [ ] Logged-in sessions work (LinkedIn, Gmail, GitHub)
+- [ ] Approval system fully verified
+- [ ] Phoenix observability confirmed
+- [ ] All tests pass (330/330)
+- [ ] Performance meets requirements (<3s response time)
+- [ ] Documentation updated
+
+---
+
 ## Timeline Summary
 
 | Phase | Duration | Dependencies |
