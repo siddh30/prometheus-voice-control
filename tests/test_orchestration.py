@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from voicectl.core.config import Config
 from voicectl.core.events import EventBus
 from voicectl.modes import assistant as assistant_mod
@@ -181,6 +183,10 @@ async def test_chat_knows_what_the_agent_is_doing(monkeypatch):
     assert "Found three roles" in m.agent_status()                # and what it just finished
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="macOS-specific app patterns (Safari, pmset, etc.)"
+)
 def test_fast_paths_for_followups_and_control():
     assert fast_route("scroll down").kind == "agent"
     assert fast_route("go back").kind == "agent"

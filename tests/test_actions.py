@@ -1,3 +1,4 @@
+import pytest
 import voicectl.actions as pkg
 from voicectl.actions import router
 from voicectl.actions.base import actions
@@ -10,6 +11,10 @@ def m(text):
     return (r[0].name, r[1]) if r else None
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="macOS-specific app patterns (Safari, pmset, etc.)"
+)
 def test_patterns():
     assert m("Open Safari.") == ("open_app", {"app": "Safari"})
     assert m("open the downloads folder") == ("open_folder", {"folder": "downloads"})
@@ -23,6 +28,10 @@ def test_patterns():
     assert m("what is the airspeed of a swallow") is None
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="macOS-specific subprocess calls (open, pmset)"
+)
 def test_run_action_uses_subprocess(monkeypatch):
     calls = []
     import voicectl.actions._sys as s
@@ -36,6 +45,10 @@ def test_unknown_without_llm():
     assert not router.run_action("flibbertigibbet", use_llm=False).ok
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="macOS-specific app patterns (Safari, LinkedIn)"
+)
 def test_open_only_claims_real_apps_and_known_sites():
     assert m("open Safari") == ("open_app", {"app": "Safari"})
     assert m("open LinkedIn") == ("open_app", {"app": "LinkedIn"})

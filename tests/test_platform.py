@@ -2,6 +2,8 @@ import pathlib
 import re
 import types
 
+import pytest
+
 from voicectl import platform
 
 
@@ -55,6 +57,10 @@ def test_memory_and_folders_come_from_the_platform_too(monkeypatch):
         platform.set_platform(None)
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="pynput/X11 not available on Spark (no display)"
+)
 def test_pasting_restores_the_clipboard_through_the_platform(monkeypatch):
     fake = with_fake(monkeypatch)
     try:

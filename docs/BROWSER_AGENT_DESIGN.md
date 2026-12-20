@@ -494,9 +494,16 @@ Work through these with Hermes. Each has options, my recommendation, and how to 
 
 **Decision:** The ADK agent does not need the old `screen_*` / `computer_action` tools (screenshots, mouse, keys outside the page).
 
-**Reasoning:** The design specifies real Chrome plus the browser backends. The ADK agent uses the `browser_*` tools via ADK's `FunctionTool` mechanism. The old agent had both browser tools and screen tools, but the new architecture separates concerns:
-- `browser_*` tools: navigate, click, type, scroll, read page content (via ADK FunctionTools)
-- `screenshot` is available via `browser_screenshot` tool when needed
-- No need for low-level mouse/keyboard control outside the browser
+**What is lost:**
+- Cannot click outside the browser window (e.g., native dialogs, other applications)
+- Cannot interact with OS-level UI elements (menus, system dialogs, notifications)
+- Cannot use keyboard shortcuts that are outside the browser context
+- Cannot take screenshots of the desktop outside the browser viewport
 
-The screenshot fallback mechanism (when a step fails) can use `browser_screenshot` to capture the current state for debugging or vision-based analysis, without needing separate screen control tools.
+**Why this is acceptable:**
+- The design specifies real Chrome plus the browser backends
+- The ADK agent uses the `browser_*` tools via ADK's `FunctionTool` mechanism
+- The screenshot fallback mechanism (when a step fails) can use `browser_screenshot` to capture the current page state for debugging or vision-based analysis, without needing separate screen control tools
+- Most automation tasks are confined to the browser context
+
+**Trade-off:** We lose the ability to automate desktop applications and OS-level interactions, but gain a simpler, more focused architecture that is better suited for browser automation tasks.

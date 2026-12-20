@@ -2,6 +2,7 @@ import asyncio
 import types
 
 import numpy as np
+import pytest
 
 from voicectl.channels.voice import Utterance
 from voicectl.core.config import Config
@@ -355,6 +356,10 @@ def test_your_own_words_from_env_join_the_vocabulary_and_the_shipped_corrections
     assert correct("open the Confidence page", shipped) == "open the Confluence page" and correct("I have confidence", shipped) == "I have confidence"
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="pynput/X11 not available on Spark (no display)"
+)
 async def test_each_dictation_ends_with_a_space_so_the_next_one_does_not_run_into_it():
     from voicectl.modes.dictate import DictateMode
     typed = []

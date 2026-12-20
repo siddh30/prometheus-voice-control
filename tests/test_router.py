@@ -1,3 +1,5 @@
+import pytest
+
 import voicectl.actions as pkg
 from voicectl.actions.base import actions
 from voicectl.core.config import Config
@@ -29,6 +31,10 @@ class Fixed(Decider):
     async def decide(self, text, recent, job=None): self.calls += 1; return self.r
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="macOS-specific app patterns (Safari)"
+)
 async def test_fast_path_skips_models():
     d = Fixed(Route("chat"))
     r = await route("open safari", [], CFG, [d])

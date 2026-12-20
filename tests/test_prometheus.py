@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from voicectl.agents.runner import Finished, TextDelta, TextEnd, TextStart
 from voicectl.core.config import Config
 from voicectl.core.events import EventBus
@@ -123,6 +125,10 @@ async def test_stop_when_idle_is_just_a_normal_sentence():
     assert await m.intercept("stop") is False
 
 
+@pytest.mark.skipif(
+    not __import__('sys').platform == 'darwin',
+    reason="macOS-specific app patterns (Safari)"
+)
 async def test_exact_commands_skip_the_model_and_are_remembered_for_the_agent(monkeypatch):
     import voicectl.actions._sys as s
     calls = []
