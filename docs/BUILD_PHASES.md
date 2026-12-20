@@ -833,6 +833,87 @@ Phase 6 verified the code works with synthetic tasks and text-based testing. Pha
 - Logged-in sessions (LinkedIn, Gmail, etc.)
 - Phoenix observability in production
 
+### Corrected Setup Procedure (Mac)
+
+**Use this instead of the deleted scripts.** The scripts `deploy_mac_app.py` and `setup_phoenix_mac.py` were dangerous and have been removed. Follow this corrected procedure instead:
+
+#### 1. Model Server (vLLM on Spark)
+```bash
+# Start the model server (docker container)
+ssh spark docker start qwen4-35b-vllm
+
+# Set up SSH tunnel (Mac → Spark)
+ssh -N -L 8000:127.0.0.1:8000 spark &
+
+# Verify
+curl http://localhost:8000/health
+```
+
+#### 2. Phoenix (Trace Viewer)
+```bash
+# Start Phoenix on Mac (if not already running)
+./scripts/phoenix.sh
+
+# UI at http://localhost:6006
+# If already running, leave it alone
+```
+
+#### 3. Test the ADK Agent from Text (No Voice)
+Drive `PrometheusBrowserAgent` from a script with a temporary memory file and Playwright backend:
+```python
+import asyncio
+from pathlib import Path
+from voicectl.agents.google_adk_agent import PrometheusBrowserAgent
+from voicectl.core.config import Config
+from voicectl.core.events import EventBus
+from voicectl.core.memory import Memory
+
+async def test():
+    config = Config(raw={
+        'agent': {
+            'backend': 'adk',
+            'adk': {'model': 'Qwen4-35B-A3B'},
+            'require_approval': True,
+        },
+        'browser': {'backend': 'playwright', 'headless': True}
+    })
+    bus = EventBus()
+    memory = Memory(Path('/tmp/test_memory.db'))
+    agent = PrometheusBrowserAgent(config, bus, memory)
+    
+    result = await agent.run('Go to example.com and tell me the page title')
+    print(result)
+    
+    await agent.close()
+
+asyncio.run(test())
+```
+
+#### 4. Test in the Real Voice App (Requires Release)
+**Warning:** This changes the user's live app. Only do this when the user decides.
+
+```bash
+# 1. Set agent.backend to adk (single key, never overwrite config.yaml)
+# Edit config.yaml and change: agent.backend: claude → agent.backend: adk
+
+# 2. Quit the app
+
+# 3. Cut a release
+./scripts/release.sh "ADK agent test"
+
+# 4. Open the app and test with Ctrl+F10
+
+# 5. Roll back if needed:
+# - Point 'current' back to old release
+# - Run: ./scripts/build_app.sh "<old_release_folder>"
+```
+
+#### 5. Testing Checklist
+- [ ] Risky command on local test page: Deny and Approve
+- [ ] Esc during a live turn
+- [ ] Span appears in Phoenix
+- [ ] User decides when to cut the release
+
 ### Testing Categories
 
 #### 1. Voice Loop End-to-End
@@ -1031,49 +1112,14 @@ Phase 6 verified the code works with synthetic tasks and text-based testing. Pha
 - Phase 6 completed ✅
 - Mac with Chrome and microphone
 - vLLM running on Spark
-- Phoenix running on both Mac (UI) and Spark (collector/analysis)
+- Phoenix running on Mac (via `./scripts/phoenix.sh`)
 
-### Deployment Automation
-
-**One command to set up everything:**
-```bash
-uv run scripts/deploy_mac_app.py
-```
-
-**What this sets up:**
-1. ✅ vLLM server on Spark (Qwen4-35B-A3B)
-2. ✅ Phoenix dual setup (Mac UI + Spark collector + SSH tunnel)
-3. ✅ Verification of all services
-4. ✅ Configuration instructions
-
-**The script:**
-- Connects to Spark via SSH
-- Starts vLLM if not already running
-- Starts Phoenix collector on Spark
-- Establishes SSH reverse tunnel (Mac → Spark)
-- Starts Phoenix UI on Mac
-- Verifies all services are responding
-- Shows configuration and next steps
-
-**Production workflow:**
-```bash
-# On Mac - one command to set up everything
-uv run scripts/deploy_mac_app.py
-
-# Then run the app
-uv run voicectl
-
-# Use Ctrl+F10 to activate voice mode
-```
-
-**For development/testing:**
-```bash
-# Set up Phoenix only (faster, no vLLM)
-uv run scripts/setup_phoenix_mac.py
-
-# Set up Phoenix + vLLM manually
-# (see scripts/deploy_mac_app.py for commands)
-```
+### What Hermes Must Do Next
+- ✅ Fixed: Deleted dangerous deployment scripts
+- ✅ Fixed: Added corrected setup procedure to BUILD_PHASES.md
+- ✅ Fixed: Removed incorrect Phase 7 section that referenced deleted scripts
+- [ ] Before giving the user any setup instructions: run every command, check every network assumption, and list what you did not run
+- [ ] See `docs/HERMES_ENGINEERING_RULES.md`, sections 7 and 11
 
 ### Verification Checklist
 - [ ] Voice loop works end-to-end
