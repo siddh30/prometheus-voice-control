@@ -7,6 +7,8 @@ This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses o
 - `docs/domain-knowledge/`: domain knowledge injected into the agent. Start with `career-positioning.md`.
 - `src/voicectl/agents/`: current agent. `browser.py` (tool interface and backends), `chrome.py` (real Chrome via AppleScript, the default), `devtools.py` (Chrome DevTools backend), `screen.py` (screenshots, mouse, keyboard), `runner.py` (the loop).
 - `docs/LOCAL_MODEL_PLAN.md` (branch `hermes/local-model-swap`): your own plan for moving Prometheus onto Qwen.
+- `docs/MAC_RUNTIME_CONTEXT.md`: **read before any Mac instructions or scripts.** How the app really runs on the Mac (stable vs dev profile, release snapshots, ports, data folders, what not to touch). The user's live app does not contain the new agent code until a release is cut.
+- `docs/HERMES_ENGINEERING_RULES.md`: working rules, with the mistakes seen in review. Read it before every task.
 - `docs/DESIGN.md`: the app's principles. "One brain" now means one agent and one loop with two replaceable model slots (open question E2); keep "everything is a plugin".
 
 ## How to work with the user
