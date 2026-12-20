@@ -216,7 +216,7 @@ async def test_stream_turn_checklist_is_empty_by_design(agent):
     # Check that checklist event is published (even if empty)
     checklist_events = [e for e in events if e.type == "checklist"]
     # The checklist should be published once, but with 0 items
-    # This is by design - see docs/BUILD_PHASES.md item E
+    # This is by design - see docs/status/BUILD_PHASES.md item E
 
 
 @pytest.mark.asyncio

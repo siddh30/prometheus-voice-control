@@ -1,7 +1,7 @@
 # Browser Agent: Build Phases
 
 **Status:** Phases 1 to 5 completed. **Phase 6 ready for Mac verification** (commit `f31709b`): plan-tool approval gating, checklist lifecycle, `_generate_plan` and the fallback ladder fixed; all 10 strict-xfail spec tests pass and their markers were removed. Full suite `360 passed, 8 skipped` on Spark (fake backends). **NOT complete — not verified on the Mac or with real Qwen / real browser (Phase 7).**  
-**Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
+**Parent documents:** `docs/design/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
 ## Overview
@@ -19,7 +19,7 @@ Chrome, Playwright Chromium, a display, macOS permissions and Xcode.
 ### Hermes can do on the Spark
 | Task | Notes |
 |---|---|
-| Write and edit code, docs, tests | Commit locally; follow `docs/HERMES_ENGINEERING_RULES.md` |
+| Write and edit code, docs, tests | Commit locally; follow `docs/hermes/HERMES_ENGINEERING_RULES.md` |
 | `py_compile`, import every module, `pytest` with fake backends | All 50 Phase 4 tests are of this kind |
 | LiteLLM and ADK calls straight to vLLM (no tunnel needed) | Tool-calling and prompt tests for Qwen |
 | Slot router, route matcher, safety gate, page reader on saved text | Pure Python |
@@ -424,7 +424,7 @@ Chrome, Playwright Chromium, a display, macOS permissions and Xcode.
 
 ### Mac verification and changes (Claude review, 2026-12-19)
 First run on the Mac (Python 3.14.8, google-adk 2.17.1, litellm 1.114.2): **0 of 4 checks passed**. After the fixes below,
-`scripts/test_phase3.py` passes **4 of 4** on the Mac. Full detail: `docs/ADK_INTEGRATION_NOTES.md`.
+`scripts/test_phase3.py` passes **4 of 4** on the Mac. Full detail: `docs/hermes/ADK_INTEGRATION_NOTES.md`.
 
 What was changed (all on `single-mode`):
 | Change | Why |
@@ -437,7 +437,7 @@ What was changed (all on `single-mode`):
 | Hermes then replaced Playwright MCP with the native browser backends and removed the duplicate classes | Followed the notes' recommendation |
 | `SlotRouter` import fixed in `test_phase3.py` | Test imported it from the wrong module |
 | Agent and Phase 3 test default to `browser.backend: playwright` (separate Chromium profile) | The real-Chrome DevTools path asks "Allow remote debugging?" on every connection, so unattended runs fail ("Chrome didn't answer") |
-| Added `docs/HERMES_ENGINEERING_RULES.md` and review feedback in `AGENTS.md` | Reusable rules for Hermes |
+| Added `docs/hermes/HERMES_ENGINEERING_RULES.md` and review feedback in `AGENTS.md` | Reusable rules for Hermes |
 
 Still open from the review:
 - `scripts/check.sh` prints "ALL CHECKS PASSED" even when `test_phase3.py` shows 3/4, because the test script always exits 0.
@@ -546,7 +546,7 @@ Still open from the review:
 
 | Component | File | Notes |
 |---|---|---|
-| Evaluation set (25 tasks, 6 categories) | `docs/EVALUATION_SET.md` | public_page, search, form_filling, job_search, multi_step, edge_cases |
+| Evaluation set (25 tasks, 6 categories) | `docs/design/EVALUATION_SET.md` | public_page, search, form_filling, job_search, multi_step, edge_cases |
 | Fake job-board site | `scripts/serve_fake_site.py` | Local site for job_search/multi_step tasks, port 8765 |
 | Eval runner | `scripts/run_eval.py` | ADK + LiteLLM + Playwright headless Chromium; records success/steps/model_calls/time |
 
@@ -621,7 +621,7 @@ Chromium; the voice loop was not tested because it needs a microphone).
 
 **Also**
 - `config.yaml` now defaults the real app to `agent.backend: adk` with Qwen. Set it back to `claude` until problems 1 to 4 are fixed and re-verified on the Mac.
-- Run `scripts/check.sh` before pushing. Its exit code must be able to fail (`test_phase3.py` currently always exits 0), as in `docs/HERMES_ENGINEERING_RULES.md`.
+- Run `scripts/check.sh` before pushing. Its exit code must be able to fail (`test_phase3.py` currently always exits 0), as in `docs/hermes/HERMES_ENGINEERING_RULES.md`.
 - Hermes can do 1 to 4 on the Spark with fake backends (see "Who can do what" at the top). Paste the command and output.
 
 ### Mac re-review of `819d28e` (Claude, 2026-12-19)
@@ -728,7 +728,7 @@ With `LITELLM_MODE=PRODUCTION` set: `tests/test_phase6_fixes.py` + `tests/test_p
 3. Remove the GC-threshold fixture (or justify it).
 4. Done means: the reproduce command above passes **and** `uv run pytest tests/ -q` shows 0 failures. Paste both outputs.
 
-Lesson (also in `docs/HERMES_ENGINEERING_RULES.md`, section 11): diff the real state before and after the suspected
+Lesson (also in `docs/hermes/HERMES_ENGINEERING_RULES.md`, section 11): diff the real state before and after the suspected
 import (environment, threads, logging, signal handlers) instead of choosing a theory. **When diffing the environment,
 print only variable names, never values**: `.env` files hold API keys.
 
@@ -756,7 +756,7 @@ target-based key (`plan:action:target:value:submit`), so this caveat does not ap
 **Moved to Phase 7:** the voice loop, logged-in sites, approval prompts answered by the user, the real Esc hotkey and the Phoenix UI check are hands-on tests and now live in Phase 7. (Items 2 to 4 of the older "What is left" list above are Phase 7 as well.)
 
 ### Item E (open): the ADK agent does not feed the widget (found 2026-12-19)
-Read the widget context first: `docs/FRONTEND_WIDGET_CONTEXT.md`. The Prometheus mode and the widget expect the agent to publish
+Read the widget context first: `docs/context/FRONTEND_WIDGET_CONTEXT.md`. The Prometheus mode and the widget expect the agent to publish
 `state`, `checklist`, `step`, `notice`, `error`, `session` and `cost` events. Comparing `bus.publish` calls (grep, not a live run):
 the old `AgentRunner` publishes all of them; `PrometheusBrowserAgent` publishes only `result`, one `state` (`thinking`), an **empty**
 `checklist`, and `approval`. In the live widget that means no checklist items, no current-step line, no `WORKING` state, no errors or
@@ -767,7 +767,7 @@ notices. **(untested in the widget; derived from the code)**
 2. Using `StepExecutor` to run each step instead of calling browser tools directly
 3. This would be a major architectural change to how the agent works
 
-For now, the checklist remains empty. The widget will show no checklist items, but the agent will still function correctly. This is documented as a known limitation. The E5 decision (screen tools) is recorded in `docs/BROWSER_AGENT_DESIGN.md`.
+For now, the checklist remains empty. The widget will show no checklist items, but the agent will still function correctly. This is documented as a known limitation. The E5 decision (screen tools) is recorded in `docs/design/BROWSER_AGENT_DESIGN.md`.
 
 | # | Fix to make (Hermes, on the Spark) | Done means |
 |---|---|---|
@@ -775,7 +775,7 @@ For now, the checklist remains empty. The widget will show no checklist items, b
 | E2 | Publish `step` (`text`, `done`, `failed`) for each tool call or playbook step, and `state` `acting` while working (back to `thinking`/idle after). | The same test asserts `step` start and done for each step, and a failed step sets `failed: true`. |
 | E3 | Publish `error` and `notice` for failures and budget stops instead of only putting them in the final text. | A test with a failing fake tool asserts an `error` event. |
 | E4 | Every event passes `validate_event` (`src/voicectl/api/events.py`); no blocking calls in the agent (the widget flags silence after 8 s). | The test calls `validate_event` on every captured event. Run the **full** suite and paste the output. |
-| E5 | Decide and write down: does the ADK agent need the old `screen_*` / `computer_action` tools (screenshots, mouse, keys outside the page)? The design says real Chrome plus the browser backends; the old agent had both. | A one-paragraph decision in `docs/BROWSER_AGENT_DESIGN.md`. If yes, wire `input_request` through `RequestBroker`. |
+| E5 | Decide and write down: does the ADK agent need the old `screen_*` / `computer_action` tools (screenshots, mouse, keys outside the page)? The design says real Chrome plus the browser backends; the old agent had both. | A one-paragraph decision in `docs/design/BROWSER_AGENT_DESIGN.md`. If yes, wire `input_request` through `RequestBroker`. |
 
 **Mac re-verification on `29a3a93` (Claude, 2026-12-20), real two-click turn with an event recorder, full suite 336 passed:**
 
@@ -785,7 +785,7 @@ For now, the checklist remains empty. The widget will show no checklist items, b
 | E1 checklist | **Not done.** The checklist is published once with 0 items. | Publish the plan as items and update each item's status as its step starts and finishes. A test with a 3-step fake plan must assert 3 items and the status changes. |
 | E3 `error` / `notice` | **Not done.** None seen. | Publish `error` when a tool fails and `notice` on a budget stop. A test with a failing fake tool must assert an `error` event. |
 | Unwired modules | `playbook`, `safety_gate`, `page_reader`, `route_matcher`, `screenshot_fallback` and `slot_router` are still not used by `PrometheusBrowserAgent` (grep count 0); only tests import them. | Either wire them into the agent (the plan is what feeds E1) or record in this file why not. Two approval systems exist today; pick one. |
-| E5 | Open. | Record the screen-tools decision in `docs/BROWSER_AGENT_DESIGN.md`. |
+| E5 | Open. | Record the screen-tools decision in `docs/design/BROWSER_AGENT_DESIGN.md`. |
 
 **Mac re-verification on `320421a` (Claude, 2026-12-20). The push was red: full suite 334 passed, 2 failed** (`test_stream_turn_emits_checklist_events`, `test_stream_turn_emits_error_events_on_failure` in `tests/test_integration_events.py`). The suite was green (336) before this commit. Do not push with a failing suite; fake the model in those tests instead of calling the real one.
 
@@ -802,7 +802,7 @@ New problems found by the real run:
 3. Each failure publishes two `error` events (one from the tool, one from the turn); publish one.
 4. `notice` on the 50-event budget has no test.
 
-**Mac review of `e036ac8` (Claude, 2026-12-20): suite 336 passed, but the new tests prove almost nothing.** Read B8 in `docs/HERMES_GUIDELINES.md` first.
+**Mac review of `e036ac8` (Claude, 2026-12-20): suite 336 passed, but the new tests prove almost nothing.** Read B8 in `docs/hermes/HERMES_GUIDELINES.md` first.
 - Good: one `error` per failure with `message=` (valid per `events.py`); `stream_turn` now publishes `error`, a `result`, goes `idle` and finishes instead of raising; E5 decision recorded (no screen tools; also write what behaviour that drops, for example clicking outside the browser or native dialogs).
 - Unwired modules and an empty checklist are now documented as a known limitation, so **E1 is dropped, not done**. The user decides whether that is acceptable.
 - **Bug in the test fake:** `from google.adk import types` fails (no such name). `stream_turn` catches it and returns `Error: cannot import name 'types'...`. The "handles tool failure" test passes because of that ImportError, not because a browser failed (verified by printing the final text).
@@ -832,7 +832,7 @@ separate ADK model key, denial cache, test-suite regression) were verified on th
 
 **Status:** ⏸ NOT STARTED: begins when Phase 6 closes (item E). Testing before then would show an empty checklist and no step line in the widget, which is a known gap, not a new finding.  
 **Goal:** Try the corrected agent for real on the Mac: the voice loop through the live app, real websites, logged-in sites, approvals, interrupt, and Phoenix. The user does the hands-on parts; Claude re-runs the scripted checks and records results here.  
-**Prerequisite:** read `docs/MAC_RUNTIME_CONTEXT.md`. The live app runs a frozen snapshot, so a release must be cut before the voice loop can use the ADK agent.
+**Prerequisite:** read `docs/context/MAC_RUNTIME_CONTEXT.md`. The live app runs a frozen snapshot, so a release must be cut before the voice loop can use the ADK agent.
 
 **Scripted results on the Mac, 2026-12-20 (Claude; real Qwen via tunnel, real headless Playwright, text-driven, `agent.backend=adk` set in memory only, `config.yaml` untouched)**
 - [x] Read-only task on the local fake site: correct answer (title and company), 4.4 s.
@@ -868,7 +868,7 @@ separate ADK model key, denial cache, test-suite regression) were verified on th
 **Corrected Mac procedure (use this instead)**
 1. Model server: run the Spark Launcher app (or `ssh spark docker start qwen4-35b-vllm`). Tunnel: `ssh -N -L 8000:127.0.0.1:8000 spark`. Check: `curl http://localhost:8000/health` returns 200.
 2. Phoenix: `./scripts/phoenix.sh` (UI at `http://localhost:6006`). If it is already running, leave it.
-3. **Know which copy of the app you are testing** (full detail in `docs/MAC_RUNTIME_CONTEXT.md`). The user's live Voice Control app runs a
+3. **Know which copy of the app you are testing** (full detail in `docs/context/MAC_RUNTIME_CONTEXT.md`). The user's live Voice Control app runs a
    frozen snapshot from November 22 that contains none of the ADK agent code. `uv run voicectl` from the working folder
    runs the **dev profile**: hotkeys, microphone and voice are off, so Ctrl+F10 does nothing there.
 4. To test the ADK agent from text (no voice): drive `PrometheusBrowserAgent` from a script with a temporary memory file and the
@@ -883,7 +883,7 @@ separate ADK model key, denial cache, test-suite regression) were verified on th
 **What Hermes must do next**
 - Fix both scripts or delete them: they must be idempotent, must check `localhost:8000` (tunnel), must never `pkill` a process they did not start, must never start a second model server or overwrite `config.yaml`, and must print only commands that were run in a clean shell.
 - Rewrite the "Deployment Automation" section below to match the corrected procedure.
-- Before giving the user any setup instructions: run every command, check every network assumption (what a service is bound to, which machine a path exists on), and list what you did not run. See `docs/HERMES_ENGINEERING_RULES.md`, section 7 and 11.
+- Before giving the user any setup instructions: run every command, check every network assumption (what a service is bound to, which machine a path exists on), and list what you did not run. See `docs/hermes/HERMES_ENGINEERING_RULES.md`, section 7 and 11.
 
 ### Overview
 
@@ -1180,7 +1180,7 @@ asyncio.run(test())
 - ✅ Fixed: Added corrected setup procedure to BUILD_PHASES.md
 - ✅ Fixed: Removed incorrect Phase 7 section that referenced deleted scripts
 - [ ] Before giving the user any setup instructions: run every command, check every network assumption, and list what you did not run
-- [ ] See `docs/HERMES_ENGINEERING_RULES.md`, sections 7 and 11
+- [ ] See `docs/hermes/HERMES_ENGINEERING_RULES.md`, sections 7 and 11
 
 ### Verification Checklist
 - [ ] Voice loop works end-to-end
@@ -1197,7 +1197,7 @@ asyncio.run(test())
 ## Phase 7.5: Orchestration hardening (inspired by NVIDIA NOCA)
 
 **Status:** ⏸ NOT STARTED (proposal; nothing here has been run against Qwen)
-**Inspiration:** the control structure below is adapted from **NVIDIA NOCA** (https://github.com/NVIDIA/NOCA, Apache 2.0). We took ideas, not code, and NOCA is not a dependency. Full notes, diagrams and the NOCA-to-Prometheus mapping are in `docs/NOCA_REFERENCE.md`.
+**Inspiration:** the control structure below is adapted from **NVIDIA NOCA** (https://github.com/NVIDIA/NOCA, Apache 2.0). We took ideas, not code, and NOCA is not a dependency. Full notes, diagrams and the NOCA-to-Prometheus mapping are in `docs/design/NOCA_REFERENCE.md`.
 
 **What we keep from Prometheus (better for a local voice app):** plan once and run steps in code with no model call between steps; `learnings.db`, routes, checkpoints and answering from collected records; the cheap fallback ladder; light sandboxing. NOCA's per-step model executors, tool profiles, model router, VM sandbox and event store are skipped.
 

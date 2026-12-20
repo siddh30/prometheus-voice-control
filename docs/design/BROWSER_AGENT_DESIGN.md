@@ -1,7 +1,7 @@
 # Prometheus browser agent: High-Level Design (HLD)
 
 **Status:** design with open questions. Only the speed numbers in "What was measured" have been tested; everything else is a proposal and has not been run against Qwen.
-**Context:** moving Prometheus off Claude onto local models served by vLLM on the DGX Spark. Related documents: `docs/LOCAL_MODEL_PLAN.md` and `docs/LLM_CONNECTION_ARCHITECTURE.md` (branch `hermes/local-model-swap`), `docs/DESIGN.md` (app principles), `docs/AGENTS.md` (short brief for working on this).
+**Context:** moving Prometheus off Claude onto local models served by vLLM on the DGX Spark. Related documents: `docs/design/LOCAL_MODEL_PLAN.md` and `docs/design/LLM_CONNECTION_ARCHITECTURE.md` (branch `hermes/local-model-swap`), `docs/DESIGN.md` (app principles), `docs/hermes/AGENTS.md` (short brief for working on this).
 **How to read this:** decisions are stated plainly. Anything undecided is in **Open questions and options** at the end, each with options, a recommendation and how to decide it. Work through those with Hermes.
 
 ## Agent Framework Decision
@@ -271,7 +271,7 @@ flowchart TB
     class ANSWER,INSTANT,STEPONE,P9,LEARN done
 ```
 
-Rendered copies for viewers that do not draw Mermaid: [SVG](docs/browser-agent-flow.svg), [PNG](docs/browser-agent-flow.png).
+Rendered copies for viewers that do not draw Mermaid: [SVG](../images/browser-agent-flow.svg), [PNG](../images/browser-agent-flow.png).
 
 Colour key: red = cloud service (Jev), blue = planner slot, purple = fast slot, amber = safety checks, green = finish and learning. When both slots are the same model, the colours only show which prompt is used.
 
@@ -486,7 +486,7 @@ Work through these with Hermes. Each has options, my recommendation, and how to 
 
 **E3. First build step.** Recommendation: the evaluation set plus Phoenix tracing, then the page reader (B1), then `run_playbook` (B4). Decide the first slice of work with Hermes.
 
-**E4. Phase 1 scope for the model swap** (from `docs/LOCAL_MODEL_PLAN.md`): all secondary calls at once, or start with the lowest-risk (memory digests) and widen.
+**E4. Phase 1 scope for the model swap** (from `docs/design/LOCAL_MODEL_PLAN.md`): all secondary calls at once, or start with the lowest-risk (memory digests) and widen.
 
 ---
 

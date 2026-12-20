@@ -2,7 +2,7 @@
 
 General principles for writing and verifying software, for any repository, language or stack. Copy this file into a repo, or into
 your global instructions, and read it before every task. Project-specific rules live in that project's own docs (for Prometheus:
-`docs/AGENTS.md`, `docs/BUILD_PHASES.md`). More concrete rules and checklists: `docs/HERMES_ENGINEERING_RULES.md`.
+`docs/hermes/AGENTS.md`, `docs/status/BUILD_PHASES.md`). More concrete rules and checklists: `docs/hermes/HERMES_ENGINEERING_RULES.md`.
 The "Seen in practice" notes and the **Appendix (Prometheus worked example)** come from real reviews of your work; use them as the model for applying the principles anywhere. Never put secrets or personal data in a repository.
 
 # Before every push (hard gate, read this first)
@@ -140,7 +140,7 @@ Use this section as the model when you apply the principles to a new project: na
 | Real entry point? | `modes/prometheus.py` calls `runner.stream_turn(text, context, hints, complexity, publish_result)`; the widget shows the result |
 | Contracts? | agent interface (`interrupt`, `warm_up`, `status`, property `pending_approval`, `respond_approval`, `end_session`, `close`); widget events in `src/voicectl/api/events.py` and the Swift `Command` enum; config keys (`agent.backend`, `agent.adk.model`, `agent.model`) |
 | What can go wrong for the user? | risky browser actions, a stuck turn, silent widget, secrets in `.env`, overwriting the live app |
-| Where does it run? | Spark: model server and unit tests; Mac: real Chrome, widget, voice loop (see `docs/MAC_RUNTIME_CONTEXT.md`, `docs/FRONTEND_WIDGET_CONTEXT.md`) |
+| Where does it run? | Spark: model server and unit tests; Mac: real Chrome, widget, voice loop (see `docs/context/MAC_RUNTIME_CONTEXT.md`, `docs/context/FRONTEND_WIDGET_CONTEXT.md`) |
 
 ## A1 to A8 applied
 - **A1 thin path:** a request must flow mode, `stream_turn`, tools, events, widget. The six Phase 4 modules (`playbook`, `safety_gate`, `page_reader`, `route_matcher`,
@@ -172,4 +172,4 @@ Whole suite twice; your commands as written; a real turn with an event recorder;
 an importer check for new modules; lint and a scan of the diff for secrets.
 
 ## Where Prometheus stands
-See `docs/BUILD_PHASES.md`. Open: **Phase 6 item E** (the agent must publish the widget events from its real tool calls and use the safety gate). Then Phase 7 (testing on the Mac), then Phase 8 (deployment).
+See `docs/status/BUILD_PHASES.md`. Open: **Phase 6 item E** (the agent must publish the widget events from its real tool calls and use the safety gate). Then Phase 7 (testing on the Mac), then Phase 8 (deployment).

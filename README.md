@@ -20,8 +20,8 @@ It also remembers. It keeps what it knows about you, and it learns from what wor
 
 <table align="center">
   <tr>
-    <td align="center" valign="middle"><img src="docs/dictate.png" alt="Dictate mode: listening, with a recording timer" width="340"></td>
-    <td align="center" valign="middle"><img src="docs/transcribing.png" alt="Dictate mode: transcribing what was said" width="300"></td>
+    <td align="center" valign="middle"><img src="docs/images/dictate.png" alt="Dictate mode: listening, with a recording timer" width="340"></td>
+    <td align="center" valign="middle"><img src="docs/images/transcribing.png" alt="Dictate mode: transcribing what was said" width="300"></td>
   </tr>
   <tr>
     <td align="center"><sub><b>1. Listening</b></sub></td>
@@ -31,7 +31,7 @@ It also remembers. It keeps what it knows about you, and it learns from what wor
 
 ### Prometheus mode (Ctrl+F10 or "Prometheus")
 
-<p align="center"><img src="docs/widget.png" alt="Prometheus mode: working through a job search with a live checklist" width="380"></p>
+<p align="center"><img src="docs/images/widget.png" alt="Prometheus mode: working through a job search with a live checklist" width="380"></p>
 <p align="center"><sub><b>Working</b> through a multi-step job, with the plan and the current step on screen.</sub></p>
 
 Things it does well:
@@ -45,7 +45,7 @@ Things it does well:
 
 ### More than one computer: Prometheus Swarm
 
-<p align="center"><a href="https://github.com/siddh30/prometheus-voice-control/tree/swarm"><img src="docs/swarm-results.png" alt="Prometheus Swarm: one request, two computers, each with its own checklist and result" width="380"></a></p>
+<p align="center"><a href="https://github.com/siddh30/prometheus-voice-control/tree/swarm"><img src="docs/images/swarm-results.png" alt="Prometheus Swarm: one request, two computers, each with its own checklist and result" width="380"></a></p>
 <p align="center"><sub><b>Prometheus Swarm</b> sends one request to several of your computers (here: LinkedIn on one, a resume on the other) and shows each one's progress and result. It lives on the <a href="https://github.com/siddh30/prometheus-voice-control/tree/swarm"><code>swarm</code> branch</a>, with its own setup guide.</sub></p>
 
 ## How it works

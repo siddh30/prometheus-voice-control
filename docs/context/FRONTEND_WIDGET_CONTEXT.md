@@ -1,11 +1,11 @@
 # The Prometheus widget (front end) and where the agent plugs in
 
 For Hermes. You cannot run or see the widget, so this records how it works and exactly what your agent must send it.
-Read it with `docs/MAC_RUNTIME_CONTEXT.md` (how the app runs) and `docs/DESIGN.md` (full design). Facts were read from
+Read it with `docs/context/MAC_RUNTIME_CONTEXT.md` (how the app runs) and `docs/DESIGN.md` (full design). Facts were read from
 the Swift and Python source on 2026-12-19; items marked **(verified)** were also checked by running or grepping, and
 **(untested)** means nothing has run it in the live widget. Keep personal data out of this file (the repo is public).
 
-## 1. What the user sees (`docs/widget.png`)
+## 1. What the user sees (`docs/images/widget.png`)
 A floating dark panel from the Swift app, top of the screen:
 - A glowing line (the waveform and mood colour: red/orange listening, amber transcribing, purple agent, green done, red error).
 - A **pill**: `PROMETHEUS` plus a state label (`IDLE`, `LISTENING`, `TRANSCRIBING`, `THINKING`, `TYPING`, `WORKING`, `APPROVE?`,
@@ -93,7 +93,7 @@ the agent session (`end_session`). The widget sends `approval {approved: bool}`.
 |---|---|
 | Subscribe to an `EventBus`, run a scripted agent turn with fake browser and model, assert the exact events and call `validate_event` on each | Seeing the widget: colours, checklist card, caption timing, `NOT RESPONDING` |
 | Test `stream_turn` against the Prometheus mode with a fake speaker | The real voice loop: mic, STT, TTS, hotkeys, Esc |
-| Check the `Command` names match (`tests/test_api.py`) | Building or running the overlay (`swift build`; `docs/AGENTS.md` says the build had toolchain errors, **untested here**) |
+| Check the `Command` names match (`tests/test_api.py`) | Building or running the overlay (`swift build`; `docs/hermes/AGENTS.md` says the build had toolchain errors, **untested here**) |
 | Use `scripts/fake_daemon.py` only to describe a scripted event sequence | Playing it into the real widget (`fake_daemon.py` drives the widget "without mic/STT" on the Mac) |
 
 Write the event-parity test first: a turn that plans three steps must publish `checklist` (three items), `step` (start and done
