@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
-**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3, B and C fixed and verified on the Mac; items A and D still open (below); keep `agent.backend: claude` until they are fixed  
+**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3, B, C and D fixed and verified on the Mac; item A (tests broken by `import litellm`) still open (below); keep `agent.backend: claude` until they are fixed  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
@@ -664,6 +664,36 @@ config revert was labelled "Problem 4" (the real problem 4 is the broken tests, 
 
 Verified fixed on the Mac and still holding: approval (denied click not performed, approved click performed),
 interrupt (turn ends when `interrupt()` is called), reasoning leak (clean one-line answer).
+
+### Mac re-verification of `8bb606f` (Claude, 2026-12-19)
+| Item | Result | Evidence |
+|---|---|---|
+| D: repeated denials | ✅ Mostly fixed | Denial is now keyed on tool plus element index. A denied "Delete my account" click produced 1 approval event (run 1) and 2 (run 2), down from 4; the click never happened; an approved click still went through (1 event, title "DELETED"). Possible side effect: an element index denied on one page also blocks the same index on a different page within the same turn. |
+| A: broken tests | ❌ NOT fixed | Full suite: 2 failed, 328 passed (was 4 failed). Before Phase 6 it was 324 passed, 0 failed. Still failing: `test_narration_is_spoken_in_order_while_the_task_runs`, `test_stop_while_working_cancels_and_confirms`. |
+
+**Root cause of A (found on the Mac, not a guess):** importing `litellm` before `tests/test_prometheus.py` breaks it.
+`google_adk_agent.py` does `import litellm` at the top, so anything that imports it first triggers the same break.
+
+| Imported before `pytest tests/test_prometheus.py` | Result |
+|---|---|
+| `sys` only | 18 passed |
+| `google.adk.runners` | 18 passed |
+| `google.adk.models.lite_llm` | 18 passed |
+| `litellm` | **2 failed**, 16 passed |
+| `voicectl.agents.google_adk_agent` | **3 failed**, 15 passed |
+
+Reproduce: `PYTHONPATH=src uv run python -c "import litellm, sys, pytest; sys.exit(pytest.main(['tests/test_prometheus.py','-q']))"`.
+
+**Still open, for Hermes**
+- **A.** Find what `import litellm` changes that `test_prometheus.py` depends on (logging setup, background threads, event-loop
+  or timing behaviour, env vars). Bisect it (do not guess). Then either import `litellm` only inside the function that
+  calls the model (and stop `google_adk_agent.py` importing it at module level), or undo the side effect in a test
+  fixture. Done means: `uv run pytest tests/ -q` shows 0 failures **and** the reproduce command above passes. Paste both.
+- **D (small).** Optional: include the page URL in the denial key so an index denied on one page does not block the same
+  index on another page.
+
+Verified fixed on the Mac and still holding: approval, interrupt, reasoning leak, `check.sh` exit code (B), separate ADK
+model key (C).
 
 **Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
 - [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
