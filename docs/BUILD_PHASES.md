@@ -915,12 +915,15 @@ Phase 6 verified the code works with synthetic tasks and text-based testing. Pha
    - Run Phoenix: `phoenix serve`
    - Verify UI at http://localhost:6006
    - Check spans appear when agent runs
+   - **Port forward to Spark:** `ssh -R 6006:localhost:6006 spark`
+     - This makes Mac's Phoenix UI accessible from Spark at `localhost:6006`
 
 2. **Spark side:**
    - Run Phoenix collector: `phoenix serve --host 0.0.0.0`
    - Configure agent to export to Spark: `http://<spark-ip>:6006`
    - Verify traces arrive on Spark
    - Set up automated trace analysis scripts
+   - **Access Mac's Phoenix UI:** After SSH reverse tunnel, open `http://localhost:6006` in browser on Spark
 
 **Verification:**
 - Open http://localhost:6006 in browser on Mac
