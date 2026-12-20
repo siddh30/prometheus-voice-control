@@ -1,78 +1,63 @@
-# Phase 6 Completion: Playbook Wiring Verification
+# Phase 6 Status: Plan Tool Approval, Checklist, Plan Generation, Fallback Ladder
 
-**Date:** 2026-12-20  
-**Commit:** (pending)  
+**Date:** 2026-12-20
+**Commit:** `f31709b`
 **Branch:** single-mode
+**Status:** **Phase 6 ready for Mac verification.** NOT complete. Only the Mac verifier flips status.
 
-## What was done
+## What this commit did
 
-Wired the playbook modules into the ADK agent to enable pre-planned execution with checklist events. Fixed approval bypass in the plan tool.
+Fixed the plan tool's approval gating, checklist lifecycle, plan generation and
+fallback ladder. All 10 strict-xfail tests in `tests/test_plan_approval_spec.py`
+now pass and their xfail markers were removed (assertions and tests untouched).
 
-## Test Results
+- **Approval gating:** a `type` with `submit=True` includes "submit" in the
+  approval description, so `RISKY_WORDS` matches it and it is gated and does not
+  run until approved. Each plan step gets a unique approval key, so denying one
+  risky click no longer silences a different one in the same turn.
+  `browser_click`/`browser_type` pass the element index so their approval keys
+  are element-specific, and an approved action is never cached in a way that
+  would auto-approve a different element later in the turn.
+- **Checklist:** the plan items are published once with real step text, then
+  updated per step `pending -> in_progress -> done/skipped`. Only the four
+  widget-legal statuses are used; the old `failed` status and the `items=[]`
+  wipe are gone.
+- **`_generate_plan`:** strips ```json fences; on unparseable output it raises
+  `PlanGenerationError` and emits an `error` event with zero browser calls (no
+  more silent single `read` fallback plan); sends `reasoning_effort="none"` like
+  the main call; reads `api_base`/`api_key` from `agent.adk.*` config instead of
+  hard-coding them.
+- **FallbackLadder:** wired into plan execution; a missing element is recovered by
+  re-reading and re-finding. Every click or type the ladder performs goes through
+  the approval callback.
+- Removed the shadowed duplicate `_verify` from `StepExecutor`.
 
-### Full test suite
+## What is actually verified (ran here, Spark, fake backends)
+
 ```
-338 passed, 8 skipped in 41.20s
+uv run pytest tests/   ->   360 passed, 8 skipped in 43.41s
+bash scripts/check.sh  ->   ALL CHECKS PASSED (exit 0)
 ```
 
-### New tests added (6 tests, all passing)
-- `test_agent_has_plan_tool` - Verifies agent has the plan tool
-- `test_plan_tool_generates_plan_object` - Verifies Plan structure
-- `test_step_executor_runs_plan` - Verifies StepExecutor.run() executes plans
-- `test_checklist_events_emitted_from_plan` - Verifies checklist events
-- `test_agent_instruction_mentions_planning` - Verifies instruction mentions planning
-- `test_plan_tool_checks_approval_for_risky_steps` - **Verifies approval check for click/type steps**
+- 10 spec tests in `tests/test_plan_approval_spec.py` (markers removed, all pass).
+- 7 real-flow tests in `tests/test_plan_approval_real_flow.py` driving the real
+  plan tool / approval gate / checklist / ladder, one per fix.
+- `check.sh` import + phase3 checks (4/4).
 
-## What is tested (fake-backend)
+## What is NOT verified (needs Mac / real Qwen / real browser)
 
-✅ Agent has the plan tool  
-✅ Plan objects have correct structure (goal, steps, actions)  
-✅ StepExecutor.run() executes plans and returns StepResult objects  
-✅ Checklist events are emitted with correct items and text  
-✅ Agent instruction tells model to use plan tool for multi-step tasks  
-✅ **Approval check is performed for click/type steps before execution**  
-
-## What is NOT tested (needs real model or Mac)
-
-❌ The `plan` tool calling the real Qwen model to generate plans  
-❌ The `_generate_plan` method with actual LLM responses  
-❌ Integration with the widget (needs Mac)  
-❌ Real browser interaction (needs Mac or headless Chromium)  
-❌ FallbackLadder with real page failures  
-❌ End-to-end turn: user speaks → model plans → steps execute → widget updates  
-
-## Critical fix: Approval bypass
-
-**Problem:** The plan tool called StepExecutor.run() which called browser.click()/type() directly, bypassing the approval check that lives in the tool wrappers.
-
-**Fix:** Added `approval_callback` parameter to StepExecutor. Before executing click/type steps, the callback is invoked. The agent passes a callback that uses the existing `_check_approval` method.
-
-**Test:** `test_plan_tool_checks_approval_for_risky_steps` verifies that a denied approval stops execution and publishes an error event.
-
-## Check script verification
-
-```bash
-scripts/check.sh
-```
-Result: 4/4 passed, exit code 0
-
-## Pre-push checklist
-
-- [x] Every import verified against the installed package (ADK FunctionTool)
-- [x] Every external name or value read from the real system (used existing StepExecutor.run())
-- [x] Check script run, output pasted (4/4 passed)
-- [x] Tests assert on content, not only "no error"
-- [x] No placeholder returns fake success (uses existing StepExecutor which raises StepFailure)
-- [x] Untested parts listed explicitly (see above)
-- [x] Lockfile committed, scripts executable, correct branch (single-mode)
-- [x] No secrets or personal data in the diff
-- [x] Check script proven able to fail (verified in Phase 6 review)
-- [ ] At least one real end-to-end check run — **NOT DONE** (needs Mac or headless Chromium)
-- [x] Nothing in the unattended path needs a human click
+- The `plan` tool driving the real Qwen model to produce a plan.
+- `_generate_plan` against actual LLM output (only fence-stripping, unparseable
+  output and `reasoning_effort` kwargs are unit-tested with a patched completion).
+- Widget rendering of the checklist card and the current-step line.
+- Real browser interaction and the approval prompt answered by a human.
+- FallbackLadder against real page failures.
+- End-to-end turn: user speaks -> model plans -> steps execute -> widget updates.
 
 ## Status
 
-**Written and unit-tested with fake backends. Approval bypass fixed and verified.**  
-**Not yet tested end-to-end with real model or real browser.**
+**Written and unit-tested with fake backends on Spark. NOT verified on the Mac or
+with a real model or real browser.**
 
-Phase 6 remains in progress until end-to-end testing with real Qwen and a real browser is completed (Phase 7).
+Phase 6 is NOT complete. It is ready for Mac verification. Only the Mac verifier
+flips status.

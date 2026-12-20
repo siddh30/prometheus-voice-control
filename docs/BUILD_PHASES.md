@@ -1,6 +1,6 @@
 # Browser Agent: Build Phases
 
-**Status:** Phases 1 to 5 completed. **Phase 6 in progress**: approval bypass fixed, playbook modules wired, checklist events implemented. Full suite: 338 passed, 8 skipped. **End-to-end testing with real Qwen and real browser pending (Phase 7).**  
+**Status:** Phases 1 to 5 completed. **Phase 6 ready for Mac verification** (commit `f31709b`): plan-tool approval gating, checklist lifecycle, `_generate_plan` and the fallback ladder fixed; all 10 strict-xfail spec tests pass and their markers were removed. Full suite `360 passed, 8 skipped` on Spark (fake backends). **NOT complete — not verified on the Mac or with real Qwen / real browser (Phase 7).**  
 **Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Corrections (Mac review fixes)
 
-**Status:** 🚧 IN PROGRESS: Approval bypass fixed and verified with test. Item E (widget events) implemented. Full suite: 338 passed, 8 skipped. **End-to-end testing with real Qwen and real browser still pending.**  
+**Status:** 🚧 **Phase 6 ready for Mac verification** (commit `f31709b`). Plan-tool approval gating, checklist lifecycle, `_generate_plan` and the fallback ladder fixed; all 10 strict-xfail spec tests pass and their markers were removed. Full suite `360 passed, 8 skipped` on Spark (fake backends). **NOT complete: not verified on the Mac or with real Qwen / real browser.**  
 **Goal:** Correct everything the Mac review found in the ADK agent so it is safe and complete enough to test for real.  
 **What this phase is not:** deployment (moved to Phase 8) and hands-on testing (Phase 7).
 
@@ -739,8 +739,13 @@ The app is unaffected: `config.py` loads `.env` itself with `load_dotenv(ROOT / 
 
 **Code review status: nothing open.** Approval, interrupt, reasoning leak, `check.sh` exit code, separate ADK model key,
 denial cache (1 to 2 prompts after a "no", down from 4) and the test-suite regression are all fixed and verified.
-Known small caveat: the denial key is tool plus element index, so an index denied on one page also blocks the same
-index on another page within the same turn.
+
+_Superseded in part: a later review (commit `f31709b`) found a NEW approval bypass in the plan tool — `type` steps with
+`submit=True` were not gated and denied clicks shared one key. Both are fixed and unit-tested, but NOT yet re-verified
+on the Mac. Phase 6 is therefore "ready for Mac verification", not complete._
+Known small caveat (individual `browser_click`/`browser_type` tools only): their denial key is tool plus element index,
+so an index denied on one page also blocks that same index on another page within the same turn. Plan-tool steps use a
+target-based key (`plan:action:target:value:submit`), so this caveat does not apply to them.
 
 **What is left before Phase 6 can be called done (in order)**
 1. Phase 5 leftover: run the evaluation set against Claude for the comparison (Qwen result is 25/25 on the synthetic fake site; Mac rerun pending).
@@ -812,11 +817,14 @@ Proof wanted with the next push: an event-recorder test that drives `stream_turn
 text-driven turn with an event recorder, then update this section.
 
 ### Phase 6 exit criteria
-- [x] Approval, interrupt, reasoning leak, `check.sh` exit code, separate ADK model key, denial cache and the test-suite regression fixed and verified on the Mac (330 passed)
-- [x] Item E1 to E4 done, with the event-parity test passing on the Spark (fake-backend)
+- [ ] Plan-tool approval gating (submit gating, unique denial keys), checklist lifecycle, `_generate_plan` and the fallback ladder verified on the Mac with real Qwen and real browser — commit `f31709b`, currently only unit-tested on Spark (fake backends, 360 passed)
 - [ ] Item E1 to E4 verified on the Mac with real Qwen and real browser
 - [x] E5 decision recorded
 - [ ] End-to-end turn verified: user speaks → model plans → steps execute → widget updates
+
+_Note: the earlier Mac-review fixes (interrupt, reasoning leak, `check.sh` exit code,
+separate ADK model key, denial cache, test-suite regression) were verified on the Mac at
+`819d28e`. The plan-tool work in `f31709b` is newer and has NOT been re-verified on the Mac._
 
 ---
 
@@ -1153,7 +1161,7 @@ asyncio.run(test())
 - Document results
 
 ### Dependencies
-- Phase 6 completed ✅
+- Phase 6 ready for Mac verification (commit `f31709b`); NOT complete — only the Mac verifier flips status
 - Mac with Chrome and microphone
 - vLLM running on Spark
 - Phoenix running on Mac (via `./scripts/phoenix.sh`)
