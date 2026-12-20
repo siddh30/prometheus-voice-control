@@ -335,6 +335,13 @@ class EvalRunner:
                     ))
                     continue
 
+            # Inject fake site URL into task prompt if required
+            if task.requires_fake_site:
+                task.task = task.task.replace(
+                    "the local job site",
+                    "the local job site at http://localhost:8765"
+                )
+
             result = await self.run_task(task)
             self.results.append(result)
 
