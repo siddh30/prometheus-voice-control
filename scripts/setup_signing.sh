@@ -10,11 +10,20 @@ set -e
 ID="Voice Control Local Signing"
 KC="$HOME/Library/Keychains/login.keychain-db"
 
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+
+if security find-identity -v -p codesigning | grep -q "$ID"; then
+  echo "ok: '$ID' exists and is trusted"; exit 0
+fi
 if security find-identity -p codesigning | grep -q "$ID"; then
-  echo "ok: '$ID' already exists"; exit 0
+  # Present but not trusted (imported without the trust step): trust the existing certificate, do not make a new one.
+  echo "'$ID' exists but is not trusted; trusting it (macOS will ask for your password)..."
+  security find-certificate -c "$ID" -p "$KC" > "$T/cert.pem"
+  security add-trusted-cert -r trustRoot -p codeSign -k "$KC" "$T/cert.pem"
+  if security find-identity -v -p codesigning | grep -q "$ID"; then echo "done: '$ID' is now trusted."; exit 0; fi
+  echo "FAIL: still not trusted. In Keychain Access open '$ID' > Trust > Code Signing: Always Trust." >&2; exit 1
 fi
 
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PW="$(uuidgen)"
 cat > "$T/ssl.cnf" <<CNF
 [req]
@@ -36,7 +45,7 @@ security import "$T/id.p12" -k "$KC" -P "$PW" -T /usr/bin/codesign > /dev/null
 echo "imported into the login keychain; trusting it for code signing (macOS will ask for your password)..."
 security add-trusted-cert -r trustRoot -p codeSign -k "$KC" "$T/cert.pem"
 
-if security find-identity -p codesigning | grep -q "$ID"; then
+if security find-identity -v -p codesigning | grep -q "$ID"; then
   echo "done: '$ID' is ready. The next deploy signs with it."
   echo "Grants you give Voice Control once (Accessibility, Input Monitoring, Microphone) now survive deploys."
 else
