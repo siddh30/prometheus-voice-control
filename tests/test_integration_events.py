@@ -150,6 +150,9 @@ async def test_stream_turn_emits_checklist_events(agent):
 @pytest.mark.asyncio
 async def test_stream_turn_emits_error_events_on_failure(agent):
     """Test that stream_turn emits error events when a step fails."""
+    # Make the browser fail
+    agent.browser.should_fail = True
+    
     events = []
     
     async def collect_events():
@@ -160,10 +163,13 @@ async def test_stream_turn_emits_error_events_on_failure(agent):
     task = asyncio.create_task(collect_events())
     await asyncio.sleep(0.05)  # Let collector start
     
-    # Run a turn that will fail (click on nonexistent element)
+    # Run a turn that will fail
     chunks = []
-    async for chunk in agent.stream_turn("Click on Nonexistent element"):
-        chunks.append(chunk)
+    try:
+        async for chunk in agent.stream_turn("Go to example.com"):
+            chunks.append(chunk)
+    except Exception:
+        pass  # Expected to fail
     
     # Let events propagate
     await asyncio.sleep(0.1)
@@ -175,6 +181,9 @@ async def test_stream_turn_emits_error_events_on_failure(agent):
     
     # Check we got error events
     error_events = [e for e in events if e.type == "error"]
-    # Note: This test may not produce error events if the model doesn't try to click
-    # This is expected - the test is checking the mechanism exists
-    # In a real failure, error events would be emitted
+    assert len(error_events) >= 1, f"Expected at least 1 error event when browser fails, got {len(error_events)}"
+    
+    # Check we got idle state after error
+    state_events = [e for e in events if e.type == "state"]
+    states = [e.data.get('state') for e in state_events]
+    assert 'idle' in states, f"Expected 'idle' state after error, got {states}"

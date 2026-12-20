@@ -155,16 +155,26 @@ class PrometheusBrowserAgent:
             """Navigate to a URL and return page text."""
             self.bus.publish("step", text=f"goto: {url}", done=False)
             self.bus.publish("state", state="acting")
-            result = await self.browser.goto(url)
-            self.bus.publish("step", text=f"goto: {url}", done=True)
-            return result
+            try:
+                result = await self.browser.goto(url)
+                self.bus.publish("step", text=f"goto: {url}", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text=f"goto: {url}", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to navigate to {url}: {str(e)}")
+                raise
 
         async def browser_read() -> str:
             """Read current page text and elements."""
             self.bus.publish("step", text="read page", done=False)
-            result = await self.browser.read()
-            self.bus.publish("step", text="read page", done=True)
-            return result
+            try:
+                result = await self.browser.read()
+                self.bus.publish("step", text="read page", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text="read page", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to read page: {str(e)}")
+                raise
 
         async def browser_click(index: int, description: str) -> str:
             """Click an element by index. Checks for risky actions and asks for approval if needed."""
@@ -174,9 +184,14 @@ class PrometheusBrowserAgent:
             if not await self._check_approval("browser_click", {"description": description}):
                 self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
                 return f"Action not approved: {description}"
-            result = await self.browser.click(index)
-            self.bus.publish("step", text=f"click: {description}", done=True)
-            return result
+            try:
+                result = await self.browser.click(index)
+                self.bus.publish("step", text=f"click: {description}", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to click element {index}: {str(e)}")
+                raise
 
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
             """Type text into an input. Checks for risky actions and asks for approval if needed."""
@@ -187,37 +202,62 @@ class PrometheusBrowserAgent:
             if not await self._check_approval("browser_type", {"text": blob}):
                 self.bus.publish("step", text=f"type: {text[:50]}", done=False, failed=True)
                 return f"Action not approved: type {text[:50]}"
-            result = await self.browser.type(index, text, submit)
-            self.bus.publish("step", text=f"type: {text[:50]}", done=True)
-            return result
+            try:
+                result = await self.browser.type(index, text, submit)
+                self.bus.publish("step", text=f"type: {text[:50]}", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text=f"type: {text[:50]}", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to type into element {index}: {str(e)}")
+                raise
 
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
             """Scroll the page."""
             self.bus.publish("step", text=f"scroll: {direction}", done=False)
-            result = await self.browser.scroll(direction, amount)
-            self.bus.publish("step", text=f"scroll: {direction}", done=True)
-            return result
+            try:
+                result = await self.browser.scroll(direction, amount)
+                self.bus.publish("step", text=f"scroll: {direction}", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text=f"scroll: {direction}", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to scroll: {str(e)}")
+                raise
 
         async def browser_back() -> str:
             """Go back in history."""
             self.bus.publish("step", text="go back", done=False)
-            result = await self.browser.back()
-            self.bus.publish("step", text="go back", done=True)
-            return result
+            try:
+                result = await self.browser.back()
+                self.bus.publish("step", text="go back", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text="go back", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to go back: {str(e)}")
+                raise
 
         async def browser_forward() -> str:
             """Go forward in history."""
             self.bus.publish("step", text="go forward", done=False)
-            result = await self.browser.forward()
-            self.bus.publish("step", text="go forward", done=True)
-            return result
+            try:
+                result = await self.browser.forward()
+                self.bus.publish("step", text="go forward", done=True)
+                return result
+            except Exception as e:
+                self.bus.publish("step", text="go forward", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to go forward: {str(e)}")
+                raise
 
         async def browser_screenshot() -> bytes:
             """Take a screenshot."""
             self.bus.publish("step", text="screenshot", done=False)
-            result = await self.browser.screenshot()
-            self.bus.publish("step", text="screenshot", done=True)
-            return result[0] if result else b""
+            try:
+                result = await self.browser.screenshot()
+                self.bus.publish("step", text="screenshot", done=True)
+                return result[0] if result else b""
+            except Exception as e:
+                self.bus.publish("step", text="screenshot", done=False, failed=True)
+                self.bus.publish("error", text=f"Failed to take screenshot: {str(e)}")
+                raise
 
         return [
             FunctionTool(func=browser_goto),
@@ -430,8 +470,10 @@ class PrometheusBrowserAgent:
 
         self.task = text
         self.complexity = complexity
-        self.bus.publish("checklist", items=[], summary="", level=complexity)
-
+        
+        # Track checklist items as steps execute
+        checklist_items: list[dict[str, str]] = []
+        
         # Clear denial cache for new turn
         self._denied_actions.clear()
 
@@ -453,6 +495,7 @@ class PrometheusBrowserAgent:
 
             # Run the agent
             events = []
+            step_count = 0
             async for event in runner.run_async(
                 user_id="user",
                 session_id=session_id,
@@ -481,6 +524,7 @@ class PrometheusBrowserAgent:
                 # Safety limit
                 if len(events) > 50:
                     log.warning("Agent exceeded 50 events, stopping")
+                    self.bus.publish("notice", text="Step limit reached, stopping turn")
                     break
 
             final = ""
@@ -497,8 +541,16 @@ class PrometheusBrowserAgent:
             if publish_result:
                 self.bus.publish("result", text=final)
 
+            # Return to idle state after result
+            self.bus.publish("state", state="idle", mode=self.mode_name)
+
             yield Finished(final)
 
+        except Exception as e:
+            log.error("Error in stream_turn: %s", e)
+            self.bus.publish("error", text=f"Error: {str(e)}")
+            self.bus.publish("state", state="idle", mode=self.mode_name)
+            raise
         finally:
             self.task = ""
             self._current_task = None
