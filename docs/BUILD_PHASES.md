@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
-**Status:** 🚧 IN PROGRESS — ADK agent wired into app; Mac review found 4 problems (below), NOT ready to be the default backend  
+**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3 fixed and verified on the Mac, items A to D still open (below); keep `agent.backend: claude` until they are fixed  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
@@ -624,6 +624,26 @@ Chromium; the voice loop was not tested because it needs a microphone).
 - `config.yaml` now defaults the real app to `agent.backend: adk` with Qwen. Set it back to `claude` until problems 1 to 4 are fixed and re-verified on the Mac.
 - Run `scripts/check.sh` before pushing. Its exit code must be able to fail (`test_phase3.py` currently always exits 0), as in `docs/HERMES_ENGINEERING_RULES.md`.
 - Hermes can do 1 to 4 on the Spark with fake backends (see "Who can do what" at the top). Paste the command and output.
+
+### Mac re-review of `819d28e` (Claude, 2026-12-19)
+Reran the same checks on the Mac (text task, risky click with a deny and an approve answer, interrupt timing, full suite),
+with the ADK backend and `Qwen4-35B-A3B` selected.
+
+**Fixed and verified by real runs**
+- Problem 1 (approval): denied, the page stayed "Account page"; approved, it clicked and the title became "DELETED".
+- Problem 2 (interrupt): called at 2.0 s, the turn ended at 2.0 s with a cancellation (was 17.8 s with no effect).
+- Problem 3 (reasoning leak): the text task answered `The title of the page is "Example Domain".` in 2.5 s.
+
+**Still open (fix these next)**
+| # | Problem | Evidence | Fix to make |
+|---|---|---|---|
+| A | `tests/test_prometheus.py` still fails 2 to 3 of 18 tests, and the count varies by run (3, 3, 2). Original problem 4 is NOT fixed. | Passes at `70f87f7`; fails from `7bf5222` on (`test_narration_is_spoken_in_order_while_the_task_runs`, `test_stop_while_working_cancels_and_confirms`, `test_the_user_talking_over_it_interrupts_the_agent_and_stops_speech`). `tests/test_maintenance.py::test_voice_command_runs_the_cleanup` fails on `aef017d` too, so it predates Phase 6. | Find what `7bf5222` changed for these tests (`shared.py` import, runner selection, timing) and fix it. Run the file 3 times in a row and paste the output. |
+| B | `check.sh` cannot go red. `test_phase3.py` and `check.sh` contain no `sys.exit` or exit-status handling. | A run printed "3/4" and "ALL CHECKS PASSED". | Exit non-zero from `test_phase3.py` when a check fails; make `check.sh` stop on a failing step. Prove it by breaking something on purpose. |
+| C | `agent.model` is shared across backends. | With `agent.backend: claude` it holds `claude-sonnet-4-6`; the ADK agent reads the same key and vLLM answers "model does not exist". | Give ADK its own key, for example `agent.adk.model` (default `Qwen4-35B-A3B`). |
+| D | Denied approvals repeat. | After a "no", the model retried the same click and 4 approval events were published in one turn. | Remember a denial for that action for the rest of the turn (and tell the model it was denied). |
+
+Reported by Hermes as done but not matching what the Mac saw: "check.sh 4/4 passed" (the gate cannot fail), and the
+config revert was labelled "Problem 4" (the real problem 4 is the broken tests, item A).
 
 **Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
 - [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
