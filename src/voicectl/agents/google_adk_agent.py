@@ -153,42 +153,70 @@ class PrometheusBrowserAgent:
 
         async def browser_goto(url: str) -> str:
             """Navigate to a URL and return page text."""
-            return await self.browser.goto(url)
+            self.bus.publish("step", text=f"goto: {url}", done=False)
+            self.bus.publish("state", state="acting")
+            result = await self.browser.goto(url)
+            self.bus.publish("step", text=f"goto: {url}", done=True)
+            return result
 
         async def browser_read() -> str:
             """Read current page text and elements."""
-            return await self.browser.read()
+            self.bus.publish("step", text="read page", done=False)
+            result = await self.browser.read()
+            self.bus.publish("step", text="read page", done=True)
+            return result
 
         async def browser_click(index: int, description: str) -> str:
             """Click an element by index. Checks for risky actions and asks for approval if needed."""
+            self.bus.publish("step", text=f"click: {description}", done=False)
+            self.bus.publish("state", state="acting")
             # Check if this is a risky click
             if not await self._check_approval("browser_click", {"description": description}):
+                self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
                 return f"Action not approved: {description}"
-            return await self.browser.click(index)
+            result = await self.browser.click(index)
+            self.bus.publish("step", text=f"click: {description}", done=True)
+            return result
 
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
             """Type text into an input. Checks for risky actions and asks for approval if needed."""
+            self.bus.publish("step", text=f"type: {text[:50]}", done=False)
+            self.bus.publish("state", state="acting")
             # Check if this is a risky type action (especially if submit=True)
             blob = f"{text} {'submit' if submit else ''}"
             if not await self._check_approval("browser_type", {"text": blob}):
+                self.bus.publish("step", text=f"type: {text[:50]}", done=False, failed=True)
                 return f"Action not approved: type {text[:50]}"
-            return await self.browser.type(index, text, submit)
+            result = await self.browser.type(index, text, submit)
+            self.bus.publish("step", text=f"type: {text[:50]}", done=True)
+            return result
 
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
             """Scroll the page."""
-            return await self.browser.scroll(direction, amount)
+            self.bus.publish("step", text=f"scroll: {direction}", done=False)
+            result = await self.browser.scroll(direction, amount)
+            self.bus.publish("step", text=f"scroll: {direction}", done=True)
+            return result
 
         async def browser_back() -> str:
             """Go back in history."""
-            return await self.browser.back()
+            self.bus.publish("step", text="go back", done=False)
+            result = await self.browser.back()
+            self.bus.publish("step", text="go back", done=True)
+            return result
 
         async def browser_forward() -> str:
             """Go forward in history."""
-            return await self.browser.forward()
+            self.bus.publish("step", text="go forward", done=False)
+            result = await self.browser.forward()
+            self.bus.publish("step", text="go forward", done=True)
+            return result
 
         async def browser_screenshot() -> bytes:
             """Take a screenshot."""
+            self.bus.publish("step", text="screenshot", done=False)
             result = await self.browser.screenshot()
+            self.bus.publish("step", text="screenshot", done=True)
             return result[0] if result else b""
 
         return [
