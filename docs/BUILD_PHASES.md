@@ -1,6 +1,6 @@
 # Browser Agent: Build Phases
 
-**Status:** Phases 1 to 5 built. Phases 3 and 4 verified on the Mac for plumbing only (see the Mac verification sections). Phase 5 eval: Qwen scored 25/25 on synthetic tasks (see Phase 5 section for caveats). Phase 6 (production deployment) not started.  
+**Status:** Phases 1 to 5 built (Phase 5: Qwen 25/25 on synthetic tasks; Claude comparison pending). **Phase 6 (corrections)** is in progress: review findings fixed and verified on the Mac, item E (widget events) open. **Phase 7 (testing on the Mac)** starts when Phase 6 closes. **Phase 8 (production deployment)** is last.  
 **Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
@@ -597,12 +597,11 @@ capability — the model never got a chance to navigate.
 
 ---
 
-## Phase 6: Production Deployment
+## Phase 6: Corrections (Mac review fixes)
 
-**Status:** 🚧 IN PROGRESS — all code review findings fixed and verified on the Mac (full suite 330 passed, 0 failed on `28c6504`); the voice loop, logged-in sites, real Esc hotkey and Phoenix UI are still untested and need the user; keep `agent.backend: claude` until they pass  
-**Goal:** Deploy the browser agent to production.
-
-**Duration:** 2-3 days
+**Status:** 🚧 IN PROGRESS: review items 1 to 3 and A to D are fixed and verified on the Mac (full suite 330 passed, 0 failed on `28c6504`). **Item E (the new agent does not feed the widget) is open.** Phase 6 is done when item E passes; then Phase 7 starts. Keep `agent.backend: claude` until Phase 7 passes.  
+**Goal:** Correct everything the Mac review found in the ADK agent so it is safe and complete enough to test for real.  
+**What this phase is not:** deployment (moved to Phase 8) and hands-on testing (Phase 7).
 
 ### Mac review findings (Claude, 2026-12-19, on `e35672b`) — fix these before Phase 6 can be called done
 What was run on the Mac, by driving `PrometheusBrowserAgent` from text (temporary memory file, headless Playwright
@@ -749,56 +748,47 @@ index on another page within the same turn.
 3. User at the Mac: voice loop end to end, approval prompts shown and answered, Esc on the real hotkey, Phoenix span in the UI.
 4. Decide whether to flip the default `agent.backend` to `adk`; only after 2 and 3 pass.
 
-**Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
-- [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
-- [ ] Logged-in sites in a real browser profile (LinkedIn, Gmail)
-- [ ] Approval prompts shown to the user and answered
-- [ ] Esc on the real hotkey cancelling a live turn
-- [ ] Phoenix span visible in the UI
+**Moved to Phase 7:** the voice loop, logged-in sites, approval prompts answered by the user, the real Esc hotkey and the Phoenix UI check are hands-on tests and now live in Phase 7. (Items 2 to 4 of the older "What is left" list above are Phase 7 as well.)
 
-**Re-verification plan (Claude, after Hermes pushes):** rerun the text task, the risky-click approval check, the interrupt
-timing check and the full test suite on the Mac, then update this section.
+### Item E (open): the ADK agent does not feed the widget (found 2026-12-19)
+Read the widget context first: `docs/FRONTEND_WIDGET_CONTEXT.md`. The Prometheus mode and the widget expect the agent to publish
+`state`, `checklist`, `step`, `notice`, `error`, `session` and `cost` events. Comparing `bus.publish` calls (grep, not a live run):
+the old `AgentRunner` publishes all of them; `PrometheusBrowserAgent` publishes only `result`, one `state` (`thinking`), an **empty**
+`checklist`, and `approval`. In the live widget that means no checklist items, no current-step line, no `WORKING` state, no errors or
+notices. **(untested in the widget; derived from the code)**
 
-### Deliverables:
+| # | Fix to make (Hermes, on the Spark) | Done means |
+|---|---|---|
+| E1 | Emit the playbook plan as `checklist` (items `pending/in_progress/done/skipped`, `summary`, `level`) and update it as each step runs. | A test with a fake browser and model: a turn that plans 3 steps publishes a `checklist` with 3 items and updates their status as steps start and finish. |
+| E2 | Publish `step` (`text`, `done`, `failed`) for each tool call or playbook step, and `state` `acting` while working (back to `thinking`/idle after). | The same test asserts `step` start and done for each step, and a failed step sets `failed: true`. |
+| E3 | Publish `error` and `notice` for failures and budget stops instead of only putting them in the final text. | A test with a failing fake tool asserts an `error` event. |
+| E4 | Every event passes `validate_event` (`src/voicectl/api/events.py`); no blocking calls in the agent (the widget flags silence after 8 s). | The test calls `validate_event` on every captured event. Run the **full** suite and paste the output. |
+| E5 | Decide and write down: does the ADK agent need the old `screen_*` / `computer_action` tools (screenshots, mouse, keys outside the page)? The design says real Chrome plus the browser backends; the old agent had both. | A one-paragraph decision in `docs/BROWSER_AGENT_DESIGN.md`. If yes, wire `input_request` through `RequestBroker`. |
 
-1. **Set up production environment:**
-   - Configure production Chrome profile
-   - Set up production Phoenix dashboard
-   - Set up production ADK web (if needed)
+`session` and `cost` are optional; add them only if cheap. Mac re-verification (Claude): run the event-parity test, the full suite, and a
+text-driven turn with an event recorder, then update this section.
 
-2. **Run full evaluation set:**
-   - Verify all tasks pass
-   - Verify performance meets requirements
-
-3. **Deploy to production:**
-   - Deploy code to production
-   - Configure production config
-   - Set up monitoring and alerting
-
-4. **Monitor performance:**
-   - Track success rate
-   - Track performance metrics
-   - Track learning effectiveness
-
-### Dependencies:
-- Phase 5 completed (evaluation)
-- Qwen ready for production
-
-### Verification:
-- [ ] Production environment set up
-- [ ] Full evaluation set passed
-- [ ] Code deployed to production
-- [ ] Monitoring and alerting set up
-- [ ] Performance metrics tracked
+### Phase 6 exit criteria
+- [x] Approval, interrupt, reasoning leak, `check.sh` exit code, separate ADK model key, denial cache and the test-suite regression fixed and verified on the Mac (330 passed)
+- [ ] Item E1 to E4 done, with the event-parity test passing on the Spark and the Mac
+- [ ] E5 decision recorded
+- [ ] `docs/MAC_RUNTIME_CONTEXT.md` and `docs/FRONTEND_WIDGET_CONTEXT.md` kept up to date by Hermes
 
 ---
 
-## Phase 7: Real-World Testing & Voice Integration
+## Phase 7: Testing on the Mac
 
-**Status:** 🚧 IN PROGRESS  
-**Goal:** Test the browser agent with real websites, voice commands, and human interaction.
+**Status:** ⏸ NOT STARTED: begins when Phase 6 closes (item E). Testing before then would show an empty checklist and no step line in the widget, which is a known gap, not a new finding.  
+**Goal:** Try the corrected agent for real on the Mac: the voice loop through the live app, real websites, logged-in sites, approvals, interrupt, and Phoenix. The user does the hands-on parts; Claude re-runs the scripted checks and records results here.  
+**Prerequisite:** read `docs/MAC_RUNTIME_CONTEXT.md`. The live app runs a frozen snapshot, so a release must be cut before the voice loop can use the ADK agent.
 
-**Duration:** 3-5 days
+**Hands-on checklist (carried over from Phase 6)**
+- [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply), in the live app after a release
+- [ ] Widget shows the checklist, the current step and `WORKING` while the agent acts (depends on Phase 6 item E)
+- [ ] Logged-in sites in a real browser profile (LinkedIn, Gmail)
+- [ ] Approval prompt shown in the widget and answered (Deny and Approve)
+- [ ] Esc on the real hotkey cancelling a live turn
+- [ ] Phoenix span visible in the UI
 
 ### ⚠️ Mac review of the Phase 7 instructions and scripts (Claude, 2026-12-19) — read this before anything below
 **Do NOT run `scripts/deploy_mac_app.py` or `scripts/setup_phoenix_mac.py` as written, and do not give the user the
@@ -1097,6 +1087,46 @@ uv run scripts/setup_phoenix_mac.py
 
 ---
 
+## Phase 8: Production Deployment
+
+**Status:** ⏸ NOT STARTED (moved here from the old Phase 6; starts after Phase 7 passes)  
+**Goal:** Deploy the browser agent to production.
+
+### Deliverables:
+
+1. **Set up production environment:**
+   - Configure production Chrome profile
+   - Set up production Phoenix dashboard
+   - Set up production ADK web (if needed)
+
+2. **Run full evaluation set:**
+   - Verify all tasks pass
+   - Verify performance meets requirements
+
+3. **Deploy to production:**
+   - Deploy code to production
+   - Configure production config
+   - Set up monitoring and alerting
+
+4. **Monitor performance:**
+   - Track success rate
+   - Track performance metrics
+   - Track learning effectiveness
+
+### Dependencies:
+- Phase 7 completed (testing on the Mac)
+- Qwen ready for production
+
+### Verification:
+- [ ] Production environment set up
+- [ ] Full evaluation set passed
+- [ ] Code deployed to production
+- [ ] Monitoring and alerting set up
+- [ ] Performance metrics tracked
+
+
+---
+
 ## Timeline Summary
 
 | Phase | Duration | Dependencies |
@@ -1106,7 +1136,9 @@ uv run scripts/setup_phoenix_mac.py
 | Phase 3: Google ADK Integration | 3-4 days | Phase 1, 2 |
 | Phase 4: Core Implementation | 5-7 days | Phase 3 |
 | Phase 5: Evaluation & Testing | 5-7 days | Phase 4 |
-| Phase 6: Production Deployment | 2-3 days | Phase 5 |
+| Phase 6: Corrections (Mac review fixes) | 1-2 days | Phase 5 |
+| Phase 7: Testing on the Mac | 3-5 days | Phase 6 |
+| Phase 8: Production Deployment | 2-3 days | Phase 7 |
 
 **Total estimated duration:** 18-26 days (3-4 weeks)
 
