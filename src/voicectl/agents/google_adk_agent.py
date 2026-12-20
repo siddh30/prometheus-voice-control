@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 from collections.abc import AsyncIterator
@@ -15,6 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+# Set LITELLM_MODE before importing litellm to prevent it from loading .env
+# which would set TYPESAFE_API_KEY and break tests
+os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 from google.adk.agents import Agent
 from google.adk.models.lite_llm import LiteLlm
