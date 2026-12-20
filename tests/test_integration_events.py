@@ -13,7 +13,7 @@ import asyncio
 import pytest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
-from voicectl.agents.google_adk_agent import PrometheusBrowserAgent
+from voicectl.agents.google_adk_agent import Finished, PrometheusBrowserAgent
 from voicectl.core.config import Config
 from voicectl.core.events import EventBus
 from voicectl.core.memory import Memory
@@ -313,3 +313,143 @@ async def test_stream_turn_emits_notice_on_budget_stop(agent):
     assert len(notice_events) >= 1, f"Expected at least 1 notice event when budget reached, got {len(notice_events)}"
     assert any("Step limit reached" in e.data.get('text', '') for e in notice_events), \
         f"Expected notice about step limit, got {[e.data for e in notice_events]}"
+
+
+def _get_tool(agent, name: str):
+    """Fetch a wrapped tool function by name from the agent's tool list."""
+    tools = agent._create_tools()
+    tool = next(t for t in tools if getattr(t.func, "__name__", "") == name)
+    assert tool is not None
+    return tool
+
+
+async def _collecting(agent):
+    """Start collecting bus events; returns (events list, cancel coroutine)."""
+    events = []
+
+    async def collect():
+        async for event in agent.bus.subscribe():
+            events.append(event)
+
+    task = asyncio.create_task(collect())
+    await asyncio.sleep(0.05)  # let the subscriber register before events are published
+    return events, task
+
+
+async def _await_cancel(task):
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_browser_goto_tool_failure_raises_and_publishes_failed_step(agent):
+    """browser_goto must re-raise when navigation fails and publish a failed step event.
+
+    Guards against the tool swallowing the exception (widget would show a step
+    that never resolved) or omitting the failed marker.
+    """
+    events, task = await _collecting(agent)
+
+    goto_tool = _get_tool(agent, "browser_goto")
+    agent.browser.should_fail = True
+
+    with pytest.raises(Exception):
+        await goto_tool.func("http://fail.example")
+
+    await asyncio.sleep(0.1)  # let events propagate to the subscriber
+    await _await_cancel(task)
+
+    step_events = [e for e in events if e.type == "step"]
+    failed_steps = [e for e in step_events if e.data.get("failed") is True]
+    assert len(failed_steps) == 1, \
+        f"Expected exactly 1 failed step event, got {[e.data for e in step_events]}"
+    assert failed_steps[0].data.get("text") == "goto: http://fail.example"
+    assert failed_steps[0].data.get("done") is False
+
+
+@pytest.mark.asyncio
+async def test_browser_goto_tool_success_publishes_step_start_then_done(agent):
+    """A successful browser_goto must publish step start (done=False) then step done (done=True).
+
+    The widget renders the in-progress step until the done event arrives; a
+    missing or out-of-order event leaves the UI stuck on the step.
+    """
+    events, task = await _collecting(agent)
+
+    goto_tool = _get_tool(agent, "browser_goto")
+    agent.browser.should_fail = False
+
+    result = await goto_tool.func("http://ok.example")
+    # The fake browser must actually work, otherwise this passes for the wrong reason.
+    assert result.startswith("Navigated to http://ok.example"), f"Unexpected tool result: {result!r}"
+
+    await asyncio.sleep(0.1)  # let events propagate to the subscriber
+    await _await_cancel(task)
+
+    step_events = [
+        e for e in events
+        if e.type == "step" and e.data.get("text") == "goto: http://ok.example"
+    ]
+    assert [e.data.get("done") for e in step_events] == [False, True], \
+        f"Expected step start (done=False) then step done (done=True), got {[e.data for e in step_events]}"
+    assert not any(e.data.get("failed") for e in step_events), \
+        f"Successful goto must not publish a failed step, got {[e.data for e in step_events]}"
+
+
+@pytest.mark.asyncio
+async def test_stream_turn_runner_exception_publishes_error_result_idle_and_finished(agent):
+    """If runner.run_async raises, stream_turn must not raise; it must publish an
+    error (with a message), a result, and a final idle state, and yield Finished.
+
+    Guards the contract modes/prometheus.py relies on: a failed turn ends
+    visibly (error + result + idle) instead of killing the stream or leaving
+    the widget in a non-idle state.
+    """
+    events, task = await _collecting(agent)
+
+    async def exploding_run_async(*args, **kwargs):
+        raise RuntimeError("model backend exploded")
+        yield None  # unreachable; makes this an async generator like the real runner
+
+    runner = AsyncMock()
+    runner.run_async = exploding_run_async
+
+    async def mock_ensure_session():
+        agent._runner = runner
+        agent._session_id = "test_session"
+        return runner, "test_session"
+
+    agent._ensure_session = mock_ensure_session
+
+    try:
+        chunks = [chunk async for chunk in agent.stream_turn("Do something")]
+    except Exception as exc:
+        pytest.fail(f"stream_turn must not raise when the runner fails, raised {exc!r}")
+
+    await asyncio.sleep(0.1)  # let events propagate to the subscriber
+    await _await_cancel(task)
+
+    error_events = [e for e in events if e.type == "error"]
+    assert len(error_events) == 1, f"Expected exactly 1 error event, got {len(error_events)}"
+    assert "message" in error_events[0].data, \
+        f"Error event must carry a 'message' field, got {error_events[0].data}"
+    assert "model backend exploded" in error_events[0].data["message"]
+
+    result_events = [e for e in events if e.type == "result"]
+    assert len(result_events) == 1, f"Expected exactly 1 result event, got {len(result_events)}"
+    assert "model backend exploded" in result_events[0].data.get("text", "")
+
+    state_events = [e for e in events if e.type == "state"]
+    states = [e.data.get("state") for e in state_events]
+    assert states, "Expected at least one state event"
+    assert states[-1] == "idle", f"Expected final state to be idle, got {states}"
+    error_idx = next(i for i, e in enumerate(events) if e.type == "error")
+    last_state_idx = max(i for i, e in enumerate(events) if e.type == "state")
+    assert last_state_idx > error_idx, "The idle state must be published after the error event"
+
+    finished = [c for c in chunks if isinstance(c, Finished)]
+    assert len(finished) == 1, f"Expected exactly 1 Finished chunk, got {len(finished)}"
+    assert "model backend exploded" in finished[0].text
