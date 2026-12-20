@@ -817,10 +817,17 @@ timing check and the full test suite on the Mac, then update this section.
 **Corrected Mac procedure (use this instead)**
 1. Model server: run the Spark Launcher app (or `ssh spark docker start qwen4-35b-vllm`). Tunnel: `ssh -N -L 8000:127.0.0.1:8000 spark`. Check: `curl http://localhost:8000/health` returns 200.
 2. Phoenix: `./scripts/phoenix.sh` (UI at `http://localhost:6006`). If it is already running, leave it.
-3. Config: change **only** `agent.backend: adk` and `browser.backend: playwright` (`browser.headless: false` for the first sign-in). Do not overwrite the file. `agent.adk.model` already defaults to `Qwen4-35B-A3B`.
-4. Run `uv run voicectl`, press Ctrl+F10, say "Open example.com".
-5. Then the checklist: risky command on a local test page with Deny and Approve, Esc during a live turn, and a span in Phoenix.
-6. When finished, set `agent.backend` back to `claude` until the user decides to switch.
+3. **Know which copy of the app you are testing** (full detail in `docs/MAC_RUNTIME_CONTEXT.md`). The user's live Voice Control app runs a
+   frozen snapshot from November 22 that contains none of the ADK agent code. `uv run voicectl` from the working folder
+   runs the **dev profile**: hotkeys, microphone and voice are off, so Ctrl+F10 does nothing there.
+4. To test the ADK agent from text (no voice): drive `PrometheusBrowserAgent` from a script with a temporary memory file and the
+   Playwright backend (this is what the Mac reviews did).
+5. To test it in the real voice app, the user must cut a release: set `agent.backend: adk` in `config.yaml` (single key, never overwrite
+   the file), quit the app, run `scripts/release.sh "ADK agent test"`, open the app, then Ctrl+F10. The real app's browser is the user's Chrome
+   (`browser.backend` is unset), which shows Chrome's Allow dialog; set `browser.backend: playwright` first to avoid it. Roll back by pointing
+   `current` at the old release and running `scripts/build_app.sh`, or release again with `agent.backend: claude`.
+6. Then the checklist: risky command on a local test page with Deny and Approve, Esc during a live turn, and a span in Phoenix.
+   The user decides when to cut the release.
 
 **What Hermes must do next**
 - Fix both scripts or delete them: they must be idempotent, must check `localhost:8000` (tunnel), must never `pkill` a process they did not start, must never start a second model server or overwrite `config.yaml`, and must print only commands that were run in a clean shell.
