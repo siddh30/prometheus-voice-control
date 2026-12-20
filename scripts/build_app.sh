@@ -9,7 +9,15 @@ SRC="$PWD"
 ROOT="${1:-$PWD}"
 APP="$HOME/Applications/Voice Control.app"
 
-(cd overlay && swift build -c release 2>&1 | grep -E "error|Compiling|Build complete" || true)
+# A stale overlay/.build (made by an older toolchain) fails with "unknown argument '-target-arch-variant'" / "no such module".
+# Retry once from a clean .build (gitignored, regenerated), and never package an old binary silently.
+LOG="$(mktemp)"
+if ! (cd overlay && swift build -c release > "$LOG" 2>&1); then
+  echo "swift build failed; retrying from a clean overlay/.build"
+  rm -rf overlay/.build
+  (cd overlay && swift build -c release > "$LOG" 2>&1) || { grep -E "error" "$LOG" | head -10 >&2; echo "FAIL: overlay build failed (full log: $LOG)" >&2; exit 1; }
+fi
+grep -E "Build complete" "$LOG" || true
 BIN=overlay/.build/release/VoiceOverlay
 
 # icon: render 1024px PNG -> .iconset -> .icns

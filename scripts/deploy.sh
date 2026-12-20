@@ -1,7 +1,13 @@
 #!/bin/sh
 # Deploy the working copy to the live Voice Control app with a chosen agent backend.
 #
-#   scripts/deploy.sh full [--quit-app]     END TO END: bring up model server + tunnel if needed, preflight, deploy adk, open the app
+#   scripts/deploy.sh full [--no-quit] [--reset-permissions]
+#                                           THE ONE COMMAND, end to end: signing cert (create/trust if needed) -> quit the app
+#                                           gracefully -> clear stale Accessibility/Input Monitoring entries (automatically when
+#                                           the signing identity was just fixed; --reset-permissions forces it for a stuck
+#                                           "Allow Voice Control" warning) -> model server + tunnel if needed -> preflight ->
+#                                           config + release (v1, v2, ...) -> open the app. --no-quit refuses to run if the app is open.
+#   scripts/deploy.sh reset-permissions     just clear those entries (app must be closed)
 #   scripts/deploy.sh check                 read-only preflight: changes nothing
 #   scripts/deploy.sh adk    ["note"]       release with agent.backend=adk + browser.backend=playwright
 #   scripts/deploy.sh claude ["note"]       release with agent.backend=claude (the way back; browser.backend untouched)
@@ -26,7 +32,7 @@ app_running() { pgrep -f "Voice Control.app/Contents/MacOS/VoiceControl" > /dev/
 preflight() {
   app_running && fail "Voice Control is running. Quit it first."
   ok "app is not running"
-  security find-identity -p codesigning | grep -q "Voice Control Local Signing" || fail "no 'Voice Control Local Signing' certificate: every deploy would reset the app's Accessibility / Input Monitoring grants. Run once: scripts/setup_signing.sh"
+  security find-identity -v -p codesigning | grep -q "Voice Control Local Signing" || fail "no 'Voice Control Local Signing' certificate: every deploy would reset the app's Accessibility / Input Monitoring grants. Run once: scripts/setup_signing.sh"
   ok "signing certificate present"
   [ -f "$CFG" ] || fail "no $CFG"
   [ -f "$SRC/.env" ] || [ -f "$BASE/.env" ] || fail "no .env (release.sh needs one)"
@@ -85,6 +91,12 @@ ensure_model() {
   ok "model server healthy"
 }
 
+reset_permissions() {
+  tccutil reset Accessibility com.siddharth.voicecontrol > /dev/null
+  tccutil reset ListenEvent com.siddharth.voicecontrol > /dev/null
+  ok "cleared Accessibility and Input Monitoring entries; allow them again when the app asks"
+}
+
 quit_app() {
   app_running || return 0
   [ "$1" = "--quit-app" ] || fail "Voice Control is running. Quit it first, or pass --quit-app to quit it gracefully."
@@ -96,12 +108,24 @@ quit_app() {
 
 case "$CMD" in
   full)
-    quit_app "$2"
+    shift; QUIT=--quit-app; RESET=""
+    for a in "$@"; do case "$a" in --no-quit) QUIT="" ;; --reset-permissions) RESET=1 ;; esac; done
+    # 1. signing identity. If it had to be created/trusted now, the old grants belong to a different identity: reset them.
+    security find-identity -v -p codesigning | grep -q "Voice Control Local Signing" || RESET=1
+    "$SRC/scripts/setup_signing.sh"
+    # 2. app closed (gracefully), 3. stale permission entries cleared when needed
+    quit_app "$QUIT"
+    [ -n "$RESET" ] && reset_permissions
+    # 4. model server + tunnel, 5. preflight + config + release, 6. open
     ensure_model
-    "$0" adk "${3:-deploy.sh full}"
+    "$0" adk "deploy.sh full"
     open "$HOME/Applications/Voice Control.app"
     echo
-    echo "Voice Control is open. Test: dictation, then Ctrl+F10 (agent), approval Deny/Approve, Esc mid-turn."
+    echo "Voice Control is open. Allow Accessibility / Input Monitoring if asked, then test: dictation, Ctrl+F10 (agent), approval Deny/Approve, Esc mid-turn."
+    ;;
+  reset-permissions)
+    app_running && fail "Voice Control is running. Quit it first."
+    reset_permissions
     ;;
   check)
     preflight adk
@@ -127,5 +151,5 @@ case "$CMD" in
     echo "$(date +%Y%m%d-%H%M%S)  rollback to $(basename "$PREV")" >> "$BASE/RELEASES.log"
     echo "Open Voice Control again."
     ;;
-  *) echo "usage: scripts/deploy.sh full [--quit-app] | check | adk [note] | claude [note] | rollback" >&2; exit 2 ;;
+  *) echo "usage: scripts/deploy.sh full [--no-quit] [--reset-permissions] | reset-permissions | check | adk [note] | claude [note] | rollback" >&2; exit 2 ;;
 esac
