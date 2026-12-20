@@ -43,7 +43,9 @@ action:
 
 agent:
   backend: claude                 # adk (Google ADK + LiteLLM + Qwen) | claude (Claude Agent SDK)
-  model: claude-sonnet-4-6       # model name for the selected backend
+  model: claude-sonnet-4-6       # model name for the selected backend (Claude)
+  adk:
+    model: Qwen4-35B-A3B         # model name for ADK backend (vLLM)
   warm_on_launch: true            # start the agent and the browser bridge when the app opens (hides the ~15 s cold start)
   idle_timeout_min: 30            # a session continues across F11 presses until idle this long
   require_approval: true          # ask before risky steps (send/submit/buy/delete, shell, file writes)

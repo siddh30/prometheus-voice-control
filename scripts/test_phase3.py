@@ -160,13 +160,13 @@ async def main():
 
     if all(results):
         print("🎉 All tests passed! Phase 3 implementation is working.")
+        return 0
     else:
         print("⚠️  Some tests failed. Check the output above.")
-
-    print("=" * 60)
-
+        return 1
 
 if __name__ == "__main__":
     # Note: Run this script with: uv run python scripts/test_phase3.py
     # Or make it executable: chmod +x scripts/test_phase3.py && ./scripts/test_phase3.py
-    asyncio.run(main())
+    exit_code = asyncio.run(main())
+    sys.exit(exit_code)

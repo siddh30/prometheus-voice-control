@@ -97,6 +97,7 @@ class PrometheusBrowserAgent:
         self._recap_session: int | None = None
         self._approval: asyncio.Future[bool] | None = None
         self._current_task: asyncio.Task | None = None  # Track in-flight turn for cancellation
+        self._denied_actions: set[str] = set()  # Remember denied actions for the current turn
         self.timeline = None
         self.mode_name = "agent"
         self.task = ""
@@ -108,7 +109,7 @@ class PrometheusBrowserAgent:
 
     def _setup_litellm(self) -> None:
         """Configure LiteLLM to use the local vLLM endpoint."""
-        model_name = self.config.get("agent.model", "Qwen4-35B-A3B")
+        model_name = self.config.get("agent.adk.model", "Qwen4-35B-A3B")
         litellm.model_list = [
             {
                 "model_name": model_name,
@@ -197,7 +198,7 @@ class PrometheusBrowserAgent:
 
     async def _create_agent(self) -> Agent:
         """Create the ADK agent with browser tools."""
-        model_name = self.config.get("agent.model", "Qwen4-35B-A3B")
+        model_name = self.config.get("agent.adk.model", "Qwen4-35B-A3B")
         llm_model = LiteLlm(
             model=f"openai/{model_name}",
             api_base="http://localhost:8000/v1",
@@ -286,6 +287,12 @@ class PrometheusBrowserAgent:
         if not RISKY_WORDS.search(blob):
             return True
 
+        # Check if this action was already denied in this turn
+        action_key = f"{tool_name}:{blob[:100]}"
+        if action_key in self._denied_actions:
+            log.info("Action already denied in this turn: %s", action_key)
+            return False
+
         # Create approval future
         self._approval = asyncio.get_running_loop().create_future()
         self.bus.publish("approval", text=f"{tool_name}: {blob[:100]}?")
@@ -299,6 +306,11 @@ class PrometheusBrowserAgent:
             approved = False
         finally:
             self._approval = None
+
+        # Remember denial for this turn
+        if not approved:
+            self._denied_actions.add(action_key)
+            log.info("Denied action recorded: %s", action_key)
 
         return approved
 
@@ -381,6 +393,9 @@ class PrometheusBrowserAgent:
         self.task = text
         self.complexity = complexity
         self.bus.publish("checklist", items=[], summary="", level=complexity)
+
+        # Clear denial cache for new turn
+        self._denied_actions.clear()
 
         # Create a task to track this turn for cancellation
         self._current_task = asyncio.current_task()
