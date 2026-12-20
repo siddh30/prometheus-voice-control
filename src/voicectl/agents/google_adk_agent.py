@@ -161,7 +161,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text=f"goto: {url}", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to navigate to {url}: {str(e)}")
                 raise
 
         async def browser_read() -> str:
@@ -173,7 +172,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text="read page", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to read page: {str(e)}")
                 raise
 
         async def browser_click(index: int, description: str) -> str:
@@ -190,7 +188,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to click element {index}: {str(e)}")
                 raise
 
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
@@ -208,7 +205,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text=f"type: {text[:50]}", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to type into element {index}: {str(e)}")
                 raise
 
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
@@ -220,7 +216,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text=f"scroll: {direction}", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to scroll: {str(e)}")
                 raise
 
         async def browser_back() -> str:
@@ -232,7 +227,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text="go back", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to go back: {str(e)}")
                 raise
 
         async def browser_forward() -> str:
@@ -244,7 +238,6 @@ class PrometheusBrowserAgent:
                 return result
             except Exception as e:
                 self.bus.publish("step", text="go forward", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to go forward: {str(e)}")
                 raise
 
         async def browser_screenshot() -> bytes:
@@ -256,7 +249,6 @@ class PrometheusBrowserAgent:
                 return result[0] if result else b""
             except Exception as e:
                 self.bus.publish("step", text="screenshot", done=False, failed=True)
-                self.bus.publish("error", text=f"Failed to take screenshot: {str(e)}")
                 raise
 
         return [
