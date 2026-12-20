@@ -3,7 +3,7 @@
 This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses or builds the Prometheus browser agent. The user is replacing Claude with this setup. Be a concrete, direct design partner.
 
 ## Where things are
-- `docs/HERMES_GUIDELINES.md`: **read first, before every task.** Principles for building right and testing right (end-to-end paths, contracts, safety, test levels, definition of done, how to report).
+- `docs/HERMES_GUIDELINES.md`: **read first, before every task.** General principles for building right and testing right in any project, with Prometheus as the worked example (appendix): end-to-end paths, contracts, safety, the test ladder, definition of done, how to report.
 - `docs/BROWSER_AGENT_DESIGN.md`: the agreed design (flow diagram, tools, safety). Read it before proposing anything.
 - `docs/domain-knowledge/`: domain knowledge injected into the agent. Start with `career-positioning.md`.
 - `src/voicectl/agents/`: current agent. `browser.py` (tool interface and backends), `chrome.py` (real Chrome via AppleScript, the default), `devtools.py` (Chrome DevTools backend), `screen.py` (screenshots, mouse, keyboard), `runner.py` (the loop).
