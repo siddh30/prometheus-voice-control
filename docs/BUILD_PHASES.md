@@ -599,10 +599,41 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
-**Status:** 🚧 IN PROGRESS — ADK agent wired into app, ready for Mac testing  
+**Status:** 🚧 IN PROGRESS — ADK agent wired into app; Mac review found 4 problems (below), NOT ready to be the default backend  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
+
+### Mac review findings (Claude, 2026-12-19, on `e35672b`) — fix these before Phase 6 can be called done
+What was run on the Mac, by driving `PrometheusBrowserAgent` from text (temporary memory file, headless Playwright
+Chromium; the voice loop was not tested because it needs a microphone).
+
+**Worked**
+- Text task "Go to example.com and tell me the title": correct answer ("Example Domain") in 4.3 s through ADK and Qwen.
+- Full suite: 321 passed, 3 failed (see problem 4). The 50 Phase 4 tests pass.
+
+**Problems (each reproduced with a real run)**
+| # | Problem | Evidence | Fix to make |
+|---|---|---|---|
+| 1 | **Approval is never asked.** `_check_approval` is defined in `google_adk_agent.py` but no tool calls it. | With `agent.require_approval: true`, a task to click "Delete my account" on a local page clicked it, the page title became "DELETED", and 0 `approval` events were published. | Call the approval check (and the Phase 4 safety gate) from the click and type tools before acting. Add a test that fails if a risky click runs without an approval event. |
+| 2 | **Interrupt does not stop a turn.** `interrupt()` only resolves a pending approval. | `interrupt()` called at 2.0 s; the turn still ran to 17.8 s and returned an 8,053-character answer. | Keep the task running the turn and cancel it in `interrupt()`; make sure the in-flight browser step is also stopped. Add a test. |
+| 3 | **Reasoning leaks into the spoken answer.** | Final text began "The user is asking for the page title. ..." before the real answer. Decision 1 says thinking is off, but `enable_thinking` / `reasoning_effort` appear nowhere in `src` or `config.yaml`. | Send `reasoning_effort: "none"` or `enable_thinking: false` on every call (the server rejects `medium`/`minimal`), and strip any reasoning text from the final answer. Add a test on the final text. |
+| 4 | **Two existing tests broke.** | `tests/test_prometheus.py::test_narration_is_spoken_in_order_while_the_task_runs` and `::test_stop_while_working_cancels_and_confirms` pass at `aef017d` and fail at `e35672b`. (`tests/test_maintenance.py::test_voice_command_runs_the_cleanup` also fails, but it fails on `aef017d` too, so it predates Phase 6.) | Make the ADK runner satisfy the interface those tests use (narration, stop), then rerun the suite. |
+
+**Also**
+- `config.yaml` now defaults the real app to `agent.backend: adk` with Qwen. Set it back to `claude` until problems 1 to 4 are fixed and re-verified on the Mac.
+- Run `scripts/check.sh` before pushing. Its exit code must be able to fail (`test_phase3.py` currently always exits 0), as in `docs/HERMES_ENGINEERING_RULES.md`.
+- Hermes can do 1 to 4 on the Spark with fake backends (see "Who can do what" at the top). Paste the command and output.
+
+**Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
+- [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
+- [ ] Logged-in sites in a real browser profile (LinkedIn, Gmail)
+- [ ] Approval prompts shown to the user and answered
+- [ ] Esc on the real hotkey cancelling a live turn
+- [ ] Phoenix span visible in the UI
+
+**Re-verification plan (Claude, after Hermes pushes):** rerun the text task, the risky-click approval check, the interrupt
+timing check and the full test suite on the Mac, then update this section.
 
 ### Deliverables:
 
