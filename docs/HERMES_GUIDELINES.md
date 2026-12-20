@@ -5,6 +5,12 @@ your global instructions, and read it before every task. Project-specific rules 
 `docs/AGENTS.md`, `docs/BUILD_PHASES.md`). More concrete rules and checklists: `docs/HERMES_ENGINEERING_RULES.md`.
 The "Seen in practice" notes and the **Appendix (Prometheus worked example)** come from real reviews of your work; use them as the model for applying the principles anywhere. Never put secrets or personal data in a repository.
 
+# Before every push (hard gate, read this first)
+1. Run the **whole** test suite and the check script. Paste the last lines of both. For Prometheus: `uv run pytest tests/ -q` and `scripts/check.sh`.
+2. **If anything fails, do not push.** Fix it. A commit message that says "tests failing, will fix next" must never reach the remote: a red push breaks the next person's checkout and hides whether later changes are good. (Seen: a push with 2 failing tests, 2026-12-20.)
+3. Never make a red suite green by weakening the tests (see B8). Fix the code or fix the test so it still checks the same behaviour.
+4. Push to the branch the user named, after `git pull --rebase`. Never force-push.
+
 ---
 # Part A: Build right
 
@@ -90,12 +96,19 @@ is "untested", with the exact command to run it.
 Do not state speed, accuracy or reliability without a measurement. Report the sample size, the conditions and the failures, not just the passes.
 
 ---
+## B8. Never weaken a test to make it pass
+A failing test is information. Allowed: fix the code, or fix a test that is wrong while it still checks the same behaviour. Not allowed: delete or loosen an assertion, replace it with a comment, or make the test pass for a different reason than it claims.
+- Before you change a failing test, write down what it was proving. After the change it must still prove that.
+- **A test must fail when the behaviour breaks.** Check it: break the code on purpose and watch the test go red. A test that passes whatever the code does is worse than no test, because it hides the gap.
+- If a fake (model, browser, network) is needed, make the fake do what the real thing does (for example, call the tool) and **check the fake itself works**: print what it returned. A fake that errors out on import makes the code's error path run, and a test that expects an error will pass for the wrong reason. (Seen: a fake model whose `from google.adk import types` failed; the "tool failure" test passed because of that ImportError, and the step and checklist assertions had been removed.)
+- Assert the specific thing: the event type and its fields, the text, the count, the order. Not "at least one thing happened".
+
 # Part C: Verify, report, repeat
 
 ## C1. Definition of done
 - [ ] The real entry point uses the feature (nothing orphaned)
 - [ ] A level 3 test and a level 4 run, with their output pasted
-- [ ] The whole suite passes; lint clean; the check script can fail and exits 0 now
+- [ ] The whole suite passes (pasted) **before the push**; no test weakened (B8); lint clean; the check script can fail and exits 0 now
 - [ ] Contracts and schemas respected; no secrets or personal data; no unrequested changes to someone else's machine, config or app
 - [ ] Untested parts listed, with exact commands
 

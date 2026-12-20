@@ -797,6 +797,15 @@ New problems found by the real run:
 3. Each failure publishes two `error` events (one from the tool, one from the turn); publish one.
 4. `notice` on the 50-event budget has no test.
 
+**Mac review of `e036ac8` (Claude, 2026-12-20): suite 336 passed, but the new tests prove almost nothing.** Read B8 in `docs/HERMES_GUIDELINES.md` first.
+- Good: one `error` per failure with `message=` (valid per `events.py`); `stream_turn` now publishes `error`, a `result`, goes `idle` and finishes instead of raising; E5 decision recorded (no screen tools; also write what behaviour that drops, for example clicking outside the browser or native dialogs).
+- Unwired modules and an empty checklist are now documented as a known limitation, so **E1 is dropped, not done**. The user decides whether that is acceptable.
+- **Bug in the test fake:** `from google.adk import types` fails (no such name). `stream_turn` catches it and returns `Error: cannot import name 'types'...`. The "handles tool failure" test passes because of that ImportError, not because a browser failed (verified by printing the final text).
+- **Assertions were removed** from the step-events and checklist tests (the checklist test now asserts nothing). That is the weakening B8 forbids.
+- The fake runner never executes a tool, so no step event or tool-failure path is exercised. The real run on the Mac is the only proof.
+- No test for the 50-event budget `notice`.
+- To do: find the real ADK event/Content classes in the installed package (`google.genai.types`); make the fake runner call the browser tools (or drive the tool functions directly); restore the step and checklist assertions (or assert the empty-checklist decision explicitly); add the budget test; run the whole suite and `scripts/check.sh` and paste the output **before** pushing.
+
 Proof wanted with the next push: an event-recorder test that drives `stream_turn` end to end (not `StepExecutor` alone) and asserts the checklist items, the final `idle`/`done` state and an `error` case.
 
 `session` and `cost` are optional; add them only if cheap. Mac re-verification (Claude): run the event-parity test, the full suite, and a
