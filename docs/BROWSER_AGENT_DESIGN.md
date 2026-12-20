@@ -487,3 +487,16 @@ Work through these with Hermes. Each has options, my recommendation, and how to 
 **E3. First build step.** Recommendation: the evaluation set plus Phoenix tracing, then the page reader (B1), then `run_playbook` (B4). Decide the first slice of work with Hermes.
 
 **E4. Phase 1 scope for the model swap** (from `docs/LOCAL_MODEL_PLAN.md`): all secondary calls at once, or start with the lowest-risk (memory digests) and widen.
+
+---
+
+## E5. Screen tools decision (2026-12-20)
+
+**Decision:** The ADK agent does not need the old `screen_*` / `computer_action` tools (screenshots, mouse, keys outside the page).
+
+**Reasoning:** The design specifies real Chrome plus the browser backends. The ADK agent uses the `browser_*` tools via ADK's `FunctionTool` mechanism. The old agent had both browser tools and screen tools, but the new architecture separates concerns:
+- `browser_*` tools: navigate, click, type, scroll, read page content (via ADK FunctionTools)
+- `screenshot` is available via `browser_screenshot` tool when needed
+- No need for low-level mouse/keyboard control outside the browser
+
+The screenshot fallback mechanism (when a step fails) can use `browser_screenshot` to capture the current state for debugging or vision-based analysis, without needing separate screen control tools.

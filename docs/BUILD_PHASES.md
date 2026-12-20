@@ -757,6 +757,13 @@ the old `AgentRunner` publishes all of them; `PrometheusBrowserAgent` publishes 
 `checklist`, and `approval`. In the live widget that means no checklist items, no current-step line, no `WORKING` state, no errors or
 notices. **(untested in the widget; derived from the code)**
 
+**Decision on unwired modules (2026-12-20):** The ADK agent does not use the Phase 4 modules (`playbook`, `safety_gate`, `page_reader`, `route_matcher`, `screenshot_fallback`, `slot_router`). The agent calls the browser tools directly via ADK's `FunctionTool` mechanism. Wiring in the playbook would require:
+1. Having the model call a `plan` tool first to generate a `Plan` object
+2. Using `StepExecutor` to run each step instead of calling browser tools directly
+3. This would be a major architectural change to how the agent works
+
+For now, the checklist remains empty. The widget will show no checklist items, but the agent will still function correctly. This is documented as a known limitation. The E5 decision (screen tools) is recorded in `docs/BROWSER_AGENT_DESIGN.md`.
+
 | # | Fix to make (Hermes, on the Spark) | Done means |
 |---|---|---|
 | E1 | Emit the playbook plan as `checklist` (items `pending/in_progress/done/skipped`, `summary`, `level`) and update it as each step runs. | A test with a fake browser and model: a turn that plans 3 steps publishes a `checklist` with 3 items and updates their status as steps start and finish. |

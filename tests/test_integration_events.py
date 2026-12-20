@@ -20,18 +20,27 @@ class FakeBrowser:
     def __init__(self):
         self.last_url = ""
         self.last_title = ""
+        self.should_fail = False
     
     async def goto(self, url: str) -> str:
+        if self.should_fail:
+            raise Exception("Connection refused")
         self.last_url = url
         return f"Navigated to {url}\n[1] link Learn more -> /learn\n[2] link Example -> /example"
     
     async def read(self) -> str:
+        if self.should_fail:
+            raise Exception("Page load failed")
         return "[1] link Learn more -> /learn\n[2] link Example -> /example"
     
     async def click(self, index: int) -> str:
+        if self.should_fail:
+            raise Exception(f"Element {index} not found")
         return f"Clicked {index}\nPage loaded successfully"
     
     async def type(self, index: int, text: str, submit: bool = False) -> str:
+        if self.should_fail:
+            raise Exception(f"Cannot type into element {index}")
         return f"Typed {text} into {index}"
     
     async def scroll(self, direction: str, amount: float) -> str:
