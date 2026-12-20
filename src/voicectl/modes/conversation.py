@@ -16,6 +16,27 @@ from voicectl.modes.base import Mode, ModeContext, modes
 
 log = logging.getLogger("voicectl.conversation")
 
+
+def _describe_and_save_clip(audio, sample_rate) -> None:
+    """Called when a recording produced no text: log its length and loudness and keep it as last_clip.wav to listen to."""
+    import wave
+
+    import numpy as np
+
+    from voicectl.core.config import DATA_DIR
+
+    try:
+        a = np.asarray(audio, dtype="float32")
+        log.warning("empty transcript for a recording of %.1fs, peak %.3f, rms %.4f (saved as %s)", a.size / sample_rate,
+                    float(np.abs(a).max()) if a.size else 0.0, float(np.sqrt((a ** 2).mean())) if a.size else 0.0, DATA_DIR / "last_clip.wav")
+        with wave.open(str(DATA_DIR / "last_clip.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sample_rate)
+            w.writeframes((np.clip(a, -1, 1) * 32767).astype("int16").tobytes())
+    except Exception as e:
+        log.warning("could not describe the empty recording: %s", e)
+
 SYSTEM = """Your name is Prometheus. You are the voice of a small team and you are having a spoken, hands-free conversation with the user. Your replies are read aloud.
 - Talk like a thoughtful person: short, natural sentences. Usually 1-3 sentences; go longer only when asked.
 - No markdown, lists, emojis, headings, or URLs. Spell out numbers and symbols the way you would say them.
@@ -317,6 +338,7 @@ class ConversationMode(Mode):
                     self._state("idle")
                     continue
                 if not text:
+                    _describe_and_save_clip(heard.audio, mic.sample_rate)
                     bus.publish("notice", text="Didn't catch that. Press Ctrl+F10 and try again.")
                     self._state("music" if self.holding() else "idle")
                     continue

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 import wave
 
 import numpy as np
 
 from voicectl.stt.base import STTBackend, backends, correct, vocabulary
+
+log = logging.getLogger("voicectl.stt")
 
 
 # What speech models "hear" in silence and noise (they were trained on subtitled videos).
@@ -48,4 +51,7 @@ class OpenAIBackend(STTBackend):
         result = OpenAI().audio.transcriptions.create(
             model=model, file=buf, **({"language": lang} if lang else {}), **({"prompt": prompt} if prompt else {})
         )
-        return correct(clean_transcript(result.text, prompt or hint, lang), self.config)
+        cleaned = clean_transcript(result.text, prompt or hint, lang)
+        if not cleaned:
+            log.warning("whisper returned nothing usable: raw=%r (%.1fs of audio)", result.text, len(audio) / sample_rate)
+        return correct(cleaned, self.config)
