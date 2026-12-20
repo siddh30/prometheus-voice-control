@@ -75,13 +75,16 @@ class StepExecutor:
     - Resolves targets by visible name (text match on the numbered elements
       from browser read), never by element number.
     - Verifies each step's expected result in the returned page text.
+    - Checks approval for risky actions before executing them.
     - Raises StepFailure when a non-optional step cannot complete.
     """
 
-    def __init__(self, browser: BrowserBackend, bus: EventBus | None = None, max_steps: int = 20):
+    def __init__(self, browser: BrowserBackend, bus: EventBus | None = None, 
+                 max_steps: int = 20, approval_callback=None):
         self.browser = browser
         self.bus = bus
         self.max_steps = max_steps
+        self.approval_callback = approval_callback  # async (step) -> bool
 
     @staticmethod
     def _norm(s: str) -> str:
@@ -138,6 +141,7 @@ class StepExecutor:
         """Run the whole plan. Returns one StepResult per step.
 
         Stops at the first non-optional failure or when max_steps is hit.
+        Checks approval for risky actions (click, type) before executing.
         """
         results: list[StepResult] = []
         page_text = ""
@@ -150,6 +154,18 @@ class StepExecutor:
             # Publish step start
             if self.bus:
                 self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False)
+            
+            # Check approval for risky actions
+            if step.action.lower() in ("click", "type") and self.approval_callback:
+                approved = await self.approval_callback(step)
+                if not approved:
+                    error_msg = f"Step {i+1} ({step.action}: {step.target or step.value}) was not approved by user"
+                    results.append(StepResult(step=step, ok=False, detail=error_msg))
+                    if self.bus:
+                        self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                        self.bus.publish("error", message=error_msg)
+                    # Stop execution on denied approval
+                    break
             
             try:
                 page_text = await self._run_one(step)

@@ -1,6 +1,6 @@
 # Browser Agent: Build Phases
 
-**Status:** Phases 1 to 6 COMPLETED. **Phase 7 (testing on the Mac)** is next. The ADK agent now uses the playbook modules for pre-planned execution with checklist events. Full suite: 337 passed, 8 skipped.  
+**Status:** Phases 1 to 5 completed. **Phase 6 in progress**: approval bypass fixed, playbook modules wired, checklist events implemented. Full suite: 338 passed, 8 skipped. **End-to-end testing with real Qwen and real browser pending (Phase 7).**  
 **Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Corrections (Mac review fixes)
 
-**Status:** ✅ COMPLETED: All review items fixed and verified. Item E (widget events) done — checklist events now emitted via playbook modules wired into the ADK agent. Full suite: 337 passed, 8 skipped. **Phase 7 (testing on the Mac) can now start.**  
+**Status:** 🚧 IN PROGRESS: Approval bypass fixed and verified with test. Item E (widget events) implemented. Full suite: 338 passed, 8 skipped. **End-to-end testing with real Qwen and real browser still pending.**  
 **Goal:** Correct everything the Mac review found in the ADK agent so it is safe and complete enough to test for real.  
 **What this phase is not:** deployment (moved to Phase 8) and hands-on testing (Phase 7).
 
@@ -813,9 +813,10 @@ text-driven turn with an event recorder, then update this section.
 
 ### Phase 6 exit criteria
 - [x] Approval, interrupt, reasoning leak, `check.sh` exit code, separate ADK model key, denial cache and the test-suite regression fixed and verified on the Mac (330 passed)
-- [x] Item E1 to E4 done, with the event-parity test passing on the Spark and the Mac
+- [x] Item E1 to E4 done, with the event-parity test passing on the Spark (fake-backend)
+- [ ] Item E1 to E4 verified on the Mac with real Qwen and real browser
 - [x] E5 decision recorded
-- [x] `docs/MAC_RUNTIME_CONTEXT.md` and `docs/FRONTEND_WIDGET_CONTEXT.md` kept up to date by Hermes
+- [ ] End-to-end turn verified: user speaks → model plans → steps execute → widget updates
 
 ---
 

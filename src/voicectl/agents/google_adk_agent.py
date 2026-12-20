@@ -163,8 +163,22 @@ class PrometheusBrowserAgent:
             # Emit checklist event with the plan items
             self._emit_checklist(plan_result)
             
-            # Execute the plan using StepExecutor.run()
-            executor = StepExecutor(self.browser, self.bus)
+            # Create approval callback that checks risky actions
+            async def check_step_approval(step) -> bool:
+                """Check if a step requires approval and ask the user."""
+                # Build a description for the approval prompt
+                if step.action.lower() == "click":
+                    description = f"Click '{step.target}'"
+                elif step.action.lower() == "type":
+                    description = f"Type '{step.value[:50]}' into '{step.target}'"
+                else:
+                    description = f"{step.action}: {step.target or step.value}"
+                
+                # Use the existing _check_approval method
+                return await self._check_approval(f"plan_{step.action}", {"description": description})
+            
+            # Execute the plan using StepExecutor.run() with approval callback
+            executor = StepExecutor(self.browser, self.bus, approval_callback=check_step_approval)
             step_results = await executor.run(plan_result)
             
             # Build summary

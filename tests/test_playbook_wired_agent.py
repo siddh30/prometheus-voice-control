@@ -65,7 +65,7 @@ def config():
         'agent': {
             'backend': 'adk',
             'adk': {'model': 'Qwen4-35B-A3B'},
-            'require_approval': False,  # Disable for testing
+            'require_approval': True,  # Enable approval for testing
         },
         'browser': {'backend': 'playwright', 'headless': True}
     })
@@ -178,3 +178,32 @@ async def test_agent_instruction_mentions_planning(config, bus, memory, browser)
     # Check instruction mentions planning
     assert 'plan' in adk_agent.instruction.lower()
     assert 'execute' in adk_agent.instruction.lower()
+
+
+@pytest.mark.asyncio
+async def test_plan_tool_checks_approval_for_risky_steps(config, bus, memory, browser):
+    """Test that the plan tool checks approval before executing click/type steps."""
+    from voicectl.agents.playbook import Plan, StepExecutor
+    
+    agent = PrometheusBrowserAgent(config, bus, memory, browser)
+    
+    # Create a plan with a click step (risky)
+    plan = Plan(goal="Test approval")
+    plan.add('goto', value='https://example.com', expect='Learn more')
+    plan.add('click', target='Send message', expect='')  # Risky action
+    
+    # Create approval callback that denies
+    async def deny_approval(step):
+        return False  # Deny all approvals
+    
+    # Create executor with approval callback
+    executor = StepExecutor(browser, bus, approval_callback=deny_approval)
+    
+    # Execute the plan
+    results = await executor.run(plan)
+    
+    # Should have 2 results: goto succeeded, click was denied
+    assert len(results) == 2
+    assert results[0].ok  # goto should succeed
+    assert not results[1].ok  # click should be denied
+    assert "not approved" in results[1].detail
