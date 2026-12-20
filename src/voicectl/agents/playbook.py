@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Any
 
 from voicectl.agents.browser import BrowserBackend
+from voicectl.core.events import EventBus
 
 log = logging.getLogger("voicectl.agents.playbook")
 
@@ -77,8 +78,9 @@ class StepExecutor:
     - Raises StepFailure when a non-optional step cannot complete.
     """
 
-    def __init__(self, browser: BrowserBackend, max_steps: int = 20):
+    def __init__(self, browser: BrowserBackend, bus: EventBus | None = None, max_steps: int = 20):
         self.browser = browser
+        self.bus = bus
         self.max_steps = max_steps
 
     @staticmethod
@@ -135,26 +137,58 @@ class StepExecutor:
         """
         results: list[StepResult] = []
         page_text = ""
+        
+        # Publish checklist at start
+        if self.bus:
+            self.bus.publish("checklist", items=[], summary="")
+        
         for i, step in enumerate(plan.steps[: self.max_steps]):
+            # Publish step start
+            if self.bus:
+                self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False)
+            
             try:
                 page_text = await self._run_one(step)
                 if not self._verify(page_text, step.expect):
                     raise StepFailure(
                         f"Expected '{step.expect}' not found after {step.action}")
                 results.append(StepResult(step=step, ok=True))
+                
+                # Publish step done
+                if self.bus:
+                    self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=True)
             except StepFailure as e:
                 if step.optional:
                     results.append(StepResult(step=step, ok=False, detail=str(e)))
                     log.info("Optional step skipped: %s (%s)", step, e)
+                    if self.bus:
+                        self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
                     continue
                 results.append(StepResult(step=step, ok=False, detail=str(e)))
+                if self.bus:
+                    self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                    self.bus.publish("error", message=str(e))
                 raise
             except Exception as e:
                 if step.optional:
                     results.append(StepResult(step=step, ok=False, detail=str(e)))
+                    if self.bus:
+                        self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
                     continue
                 results.append(StepResult(step=step, ok=False, detail=str(e)))
+                if self.bus:
+                    self.bus.publish("step", text=f"{step.action}: {step.target or step.value}", done=False, failed=True)
+                    self.bus.publish("error", message=str(e))
                 raise StepFailure(str(e)) from e
+        
+        # Publish checklist at end
+        if self.bus:
+            done_count = sum(1 for r in results if r.ok)
+            total_count = len(results)
+            self.bus.publish("checklist", 
+                           items=[{"status": "done" if r.ok else "failed", "text": f"{r.step.action}: {r.step.target or r.step.value}"} for r in results],
+                           summary=f"{done_count} of {total_count} steps completed")
+        
         return results
 
 
