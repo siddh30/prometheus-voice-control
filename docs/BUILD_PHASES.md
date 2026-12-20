@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
-**Status:** 🚧 IN PROGRESS — ADK agent wired into app; problems 1 to 3, B, C and D fixed and verified on the Mac; item A (tests broken because `import litellm` loads `.env`; fix: `LITELLM_MODE=PRODUCTION`) still open (below); keep `agent.backend: claude` until they are fixed  
+**Status:** 🚧 IN PROGRESS — all code review findings fixed and verified on the Mac (full suite 330 passed, 0 failed on `28c6504`); the voice loop, logged-in sites, real Esc hotkey and Phoenix UI are still untested and need the user; keep `agent.backend: claude` until they pass  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
@@ -732,6 +732,22 @@ With `LITELLM_MODE=PRODUCTION` set: `tests/test_phase6_fixes.py` + `tests/test_p
 Lesson (also in `docs/HERMES_ENGINEERING_RULES.md`, section 11): diff the real state before and after the suspected
 import (environment, threads, logging, signal handlers) instead of choosing a theory. **When diffing the environment,
 print only variable names, never values**: `.env` files hold API keys.
+
+### Mac verification of `28c6504` (Claude, 2026-12-19): item A fixed
+`LITELLM_MODE=PRODUCTION` is now set before `import litellm` in `google_adk_agent.py` and `tests/conftest.py`.
+Full suite: **330 passed, 0 failed (two runs)**. `test_phase6_fixes.py` + `test_prometheus.py`: 24 passed.
+The app is unaffected: `config.py` loads `.env` itself with `load_dotenv(ROOT / ".env")`.
+
+**Code review status: nothing open.** Approval, interrupt, reasoning leak, `check.sh` exit code, separate ADK model key,
+denial cache (1 to 2 prompts after a "no", down from 4) and the test-suite regression are all fixed and verified.
+Known small caveat: the denial key is tool plus element index, so an index denied on one page also blocks the same
+index on another page within the same turn.
+
+**What is left before Phase 6 can be called done (in order)**
+1. Phase 5 leftover: run the evaluation set against Claude for the comparison (Qwen result is 25/25 on the synthetic fake site; Mac rerun pending).
+2. User at the Mac, one-time: sign in to the sites the agent needs in the Playwright profile (headed), then set `agent.backend: adk` temporarily.
+3. User at the Mac: voice loop end to end, approval prompts shown and answered, Esc on the real hotkey, Phoenix span in the UI.
+4. Decide whether to flip the default `agent.backend` to `adk`; only after 2 and 3 pass.
 
 **Not yet tested (needs the Mac and the user; wait until 1 to 4 are fixed)**
 - [ ] Voice loop end to end (Ctrl+F10, speak, agent acts, TTS reply)
