@@ -1,25 +1,65 @@
 """Google ADK-based browser agent implementation.
 
 This module implements the browser agent using Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B.
-It integrates with the existing AgentRunner but uses the local Qwen model via LiteLLM
-instead of Claude.
+It provides the full AgentRunner interface expected by modes/prometheus.py.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import litellm
-from google.adk import Agent
+from google.adk.agents import Agent
+from google.adk.models.lite_llm import LiteLlm
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
+from google.genai import types
 
-from voicectl.core.config import Config
+from voicectl.agents.browser import BrowserBackend, default_browser
+from voicectl.agents.risk import JevRisk
+from voicectl.core.config import Config, ROOT
+from voicectl.core.events import EventBus
 from voicectl.core.learnings import LearningStore
-from voicectl.agents.browser import default_browser
+from voicectl.core.memory import Memory
 
 log = logging.getLogger("voicectl.agents.google_adk")
+
+
+@dataclass
+class TextStart:
+    id: int
+
+
+@dataclass
+class TextDelta:
+    id: int
+    text: str
+
+
+@dataclass
+class TextEnd:
+    id: int
+
+
+@dataclass
+class Finished:
+    text: str
+
+
+RISKY_WORDS = re.compile(
+    r"\b(apply|submit|send|buy|purchase|pay|order|delete|publish|checkout|transfer|place bet|donate|withdraw)\b",
+    re.I
+)
+RESET_PHRASES = {"new session", "start over", "forget that", "reset", "reset session", "start a new session"}
 
 
 class PrometheusBrowserAgent:
@@ -27,32 +67,47 @@ class PrometheusBrowserAgent:
 
     This agent uses the local Qwen model via LiteLLM and integrates with
     the project's browser backends (DevTools, Chrome, or Playwright)
-    for browser automation, avoiding the overhead and debugging issues
-    of the MCP approach.
+    for browser automation.
     """
 
-    def __init__(self, config: Config, learnings: LearningStore | None = None):
-        """Initialize the browser agent.
-
-        Args:
-            config: Configuration object
-            learnings: Learning store for tracking successful routes
-        """
+    def __init__(
+        self,
+        config: Config,
+        bus: EventBus,
+        memory: Memory,
+        browser: BrowserBackend | None = None,
+        learnings: LearningStore | None = None,
+    ):
         self.config = config
-        self.learnings = learnings or LearningStore.beside(None)
+        self.bus = bus
+        self.memory = memory
+        self.learnings = learnings or LearningStore.beside(memory)
+        self.browser = browser or default_browser(config)
 
-        # Set up LiteLLM configuration
+        self.checklist: list[dict[str, str]] = []
+        self.complexity = ""
+        self.plan_summary = ""
+        self.played_media = False
+        self._block_ids = 0
+        self.risk = JevRisk(config.get("agent.risk.threshold", 0.6)) if JevRisk.available() and config.get("agent.risk.enabled", True) else None
+
+        self._runner: Runner | None = None
+        self._session_id: str | None = None
+        self._session_row: int | None = None
+        self._recap_session: int | None = None
+        self._approval: asyncio.Future[bool] | None = None
+        self.timeline = None
+        self.mode_name = "agent"
+        self.task = ""
+        self.last_step = ""
+        self.last_plan: list[str] = []
+        self._dead_ends: list[tuple[str, str, str]] = []
+
         self._setup_litellm()
-
-        # Initialize the ADK agent
-        self.agent = None
-        self._browser = None
 
     def _setup_litellm(self) -> None:
         """Configure LiteLLM to use the local vLLM endpoint."""
         model_name = self.config.get("agent.model", "Qwen4-35B-A3B")
-
-        # Configure LiteLLM
         litellm.model_list = [
             {
                 "model_name": model_name,
@@ -65,77 +120,89 @@ class PrometheusBrowserAgent:
                 },
             }
         ]
-
         log.info("LiteLLM configured for model: %s", model_name)
 
-    def _get_browser_backend(self):
-        """Get the native browser backend.
+    @property
+    def pending_approval(self) -> bool:
+        return self._approval is not None and not self._approval.done()
 
-        Defaults to the separate Playwright Chromium profile, which never shows Chrome's
-        "Allow remote debugging?" dialog. Set browser.backend (auto | devtools | chrome) in the
-        config to drive the user's real Chrome instead.
-        """
-        raw = dict(self.config.raw)
-        browser_cfg = dict(raw.get("browser") or {})
-        browser_cfg.setdefault("backend", "playwright")
-        raw["browser"] = browser_cfg
-        return default_browser(Config(raw=raw))
+    def status(self) -> str:
+        page = f" Browser is on: {self.browser.last_title or self.browser.last_url}." if self.browser.last_url else ""
+        if self.task:
+            step = f" Latest step: {self.last_step}." if self.last_step else ""
+            if self.checklist:
+                done = sum(1 for i in self.checklist if i["status"] == "done")
+                step += f" Checklist: {done} of {len(self.checklist)} done."
+            return f"Working on: {self.task}.{step}{page}"
+        return f"Idle.{page}"
 
-    async def _create_agent(self) -> Agent:
-        """Create the ADK agent with browser tools."""
-        # Initialize browser backend
-        self._browser = self._get_browser_backend()
+    def respond_approval(self, approved: bool) -> None:
+        if self._approval and not self._approval.done():
+            self._approval.set_result(bool(approved))
 
-        # Wrap browser methods as FunctionTools
+    def _create_tools(self) -> list[FunctionTool]:
+        """Create ADK FunctionTools for browser actions."""
+
         async def browser_goto(url: str) -> str:
             """Navigate to a URL and return page text."""
-            return await self._browser.goto(url)
+            return await self.browser.goto(url)
 
         async def browser_read() -> str:
             """Read current page text and elements."""
-            return await self._browser.read()
+            return await self.browser.read()
 
         async def browser_click(index: int, description: str) -> str:
             """Click an element by index."""
-            return await self._browser.click(index)
+            return await self.browser.click(index)
 
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
             """Type text into an input."""
-            return await self._browser.type(index, text, submit)
+            return await self.browser.type(index, text, submit)
 
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
             """Scroll the page."""
-            return await self._browser.scroll(direction, amount)
+            return await self.browser.scroll(direction, amount)
 
         async def browser_back() -> str:
             """Go back in history."""
-            return await self._browser.back()
+            return await self.browser.back()
 
         async def browser_forward() -> str:
             """Go forward in history."""
-            return await self._browser.forward()
+            return await self.browser.forward()
 
         async def browser_screenshot() -> bytes:
             """Take a screenshot."""
-            result = await self._browser.screenshot()
+            result = await self.browser.screenshot()
             return result[0] if result else b""
 
-        # Create FunctionTools
-        tools = [
-            FunctionTool(func=browser_goto, name="browser_goto", description="Navigate to a URL"),
-            FunctionTool(func=browser_read, name="browser_read", description="Read current page"),
-            FunctionTool(func=browser_click, name="browser_click", description="Click an element"),
-            FunctionTool(func=browser_type, name="browser_type", description="Type text into an input"),
-            FunctionTool(func=browser_scroll, name="browser_scroll", description="Scroll the page"),
-            FunctionTool(func=browser_back, name="browser_back", description="Go back in history"),
-            FunctionTool(func=browser_forward, name="browser_forward", description="Go forward in history"),
-            FunctionTool(func=browser_screenshot, name="browser_screenshot", description="Take a screenshot"),
+        return [
+            FunctionTool(func=browser_goto),
+            FunctionTool(func=browser_read),
+            FunctionTool(func=browser_click),
+            FunctionTool(func=browser_type),
+            FunctionTool(func=browser_scroll),
+            FunctionTool(func=browser_back),
+            FunctionTool(func=browser_forward),
+            FunctionTool(func=browser_screenshot),
         ]
 
-        # Create the agent
+    async def _create_agent(self) -> Agent:
+        """Create the ADK agent with browser tools."""
+        model_name = self.config.get("agent.model", "Qwen4-35B-A3B")
+        llm_model = LiteLlm(
+            model=f"openai/{model_name}",
+            api_base="http://localhost:8000/v1",
+            api_key="not-needed",
+            temperature=0,
+            max_tokens=4096,
+        )
+
+        tools = self._create_tools()
+
         agent = Agent(
             name="prometheus_browser_agent",
-            model="Qwen4-35B-A3B",  # ADK expects model name string
+            model=llm_model,
             description="Browser automation agent using local Qwen model",
             instruction=(
                 "You are a browser automation agent. You help users complete tasks "
@@ -147,33 +214,180 @@ class PrometheusBrowserAgent:
 
         return agent
 
-    async def run(self, task: str, context: str = "") -> str:
-        """Run the agent on a task.
+    async def _ensure_session(self) -> tuple[Runner, str]:
+        """Ensure we have an active runner and session."""
+        if self._runner is None:
+            agent = await self._create_agent()
+            session_service = InMemorySessionService()
+            self._runner = Runner(
+                app_name="prometheus",
+                agent=agent,
+                session_service=session_service,
+            )
 
-        Args:
-            task: The task description
-            context: Additional context
+        if self._session_id is None:
+            self._session_id = f"session_{int(time.time())}"
+            await self._runner.session_service.create_session(
+                app_name="prometheus",
+                user_id="user",
+                session_id=self._session_id,
+            )
 
-        Returns:
-            The agent's response
-        """
-        if self.agent is None:
-            self.agent = await self._create_agent()
+        return self._runner, self._session_id
 
-        # Build the prompt with context
-        prompt = task
-        if context:
-            prompt = f"{context}\n\nTask: {task}"
+    async def end_session(self) -> None:
+        """End the current session."""
+        last = self.memory.latest_session()
+        self._recap_session = last["id"] if last else None
+        self.memory.end_sessions()
+        self._runner = None
+        self._session_id = None
+        self._session_row = None
+        self._dead_ends.clear()
 
-        # Run the agent
+    def _recap(self) -> str:
+        """A compact memory of the previous conversation."""
+        n = int(self.config.get("agent.recap_turns", 12))
+        if n <= 0:
+            return ""
+        lines = [f"- You asked: {u[:200]} | I said: {a[:300]}" for u, a in self.memory.recent_turns(n)]
+        return "\n".join(lines)
+
+    def _system_prompt(self) -> str:
+        base = (ROOT / "prompts" / "agent_prompt.txt").read_text()
+        paths = ", ".join(self.config.get("agent.context_paths", []))
+        facts = "\n".join(f"- {k}: {v}" for k, v in self.memory.facts().items()) or "(none yet)"
+        recap = self._recap()
+        earlier = (
+            f"\n\n<EarlierConversation>\nThis is what you and the user were doing before this fresh start. "
+            f"Use it if they refer back to it (\"what were we doing\", \"continue\"); do not recite it unprompted.\n"
+            f"{recap}\n</EarlierConversation>"
+        ) if recap else ""
+        return f"{base}\n\nLocal context folders: {paths}\n\n<Facts>\n{facts}\n</Facts>{earlier}"
+
+    async def _check_approval(self, tool_name: str, tool_input: dict[str, Any]) -> bool:
+        """Check if a tool action requires approval."""
+        if not self.config.get("agent.require_approval", True):
+            return True
+
+        short = tool_name.split("__")[-1]
+        blob = f"{tool_input.get('description', '')} {tool_input.get('text', '')}"
+
+        if not RISKY_WORDS.search(blob):
+            return True
+
+        # Create approval future
+        self._approval = asyncio.get_running_loop().create_future()
+        self.bus.publish("approval", text=f"{tool_name}: {blob[:100]}?")
+
         try:
-            response = await self.agent.run_async(prompt)
-            return response
-        except Exception as e:
-            log.error("Agent run failed: %s", e)
-            return f"Error: {str(e)}"
+            approved = await asyncio.wait_for(
+                self._approval,
+                self.config.get("agent.approval_timeout_s", 120)
+            )
+        except asyncio.TimeoutError:
+            approved = False
+        finally:
+            self._approval = None
 
-    async def cleanup(self) -> None:
+        return approved
+
+    async def run_turn(self, text: str, context: str = "") -> str:
+        """Run a turn to completion and return the final text."""
+        final = ""
+        async for ev in self.stream_turn(text, context):
+            if isinstance(ev, Finished):
+                final = ev.text
+        return final
+
+    async def stream_turn(
+        self,
+        text: str,
+        context: str = "",
+        hints: str = "",
+        complexity: str = "",
+        publish_result: bool = True,
+        _retried: bool = False,
+    ) -> AsyncIterator[TextStart | TextDelta | TextEnd | Finished]:
+        """One user request. Yields the model's words as they stream."""
+        if text.lower().strip(" .!?") in RESET_PHRASES:
+            await self.end_session()
+            self.bus.publish("result", text="Started a fresh session.")
+            yield Finished("Started a fresh session.")
+            return
+
+        self.task = text
+        self.complexity = complexity
+        self.bus.publish("checklist", items=[], summary="", level=complexity)
+
+        try:
+            runner, session_id = await self._ensure_session()
+            self.bus.publish("state", state="thinking", mode=self.mode_name)
+
+            # Build prompt with context and hints
+            prompt = text
+            if context:
+                prompt = f"{context}\n\nTask: {text}"
+            if hints:
+                prompt = f"{hints}\n\n{prompt}"
+
+            user_message = types.Content(role="user", parts=[types.Part(text=prompt)])
+
+            # Run the agent
+            events = []
+            async for event in runner.run_async(
+                user_id="user",
+                session_id=session_id,
+                new_message=user_message,
+            ):
+                events.append(event)
+
+                # Yield text deltas
+                if event.content and event.content.parts:
+                    for part in event.content.parts:
+                        if part.text:
+                            self._block_ids += 1
+                            yield TextStart(self._block_ids)
+                            yield TextDelta(self._block_ids, part.text)
+                            yield TextEnd(self._block_ids)
+
+                # Check for completion
+                if event.turn_complete:
+                    break
+
+                # Safety limit
+                if len(events) > 50:
+                    log.warning("Agent exceeded 50 events, stopping")
+                    break
+
+            final = ""
+            if events:
+                last_event = events[-1]
+                if last_event.content and last_event.content.parts:
+                    for part in last_event.content.parts:
+                        if part.text:
+                            final += part.text
+
+            if publish_result:
+                self.bus.publish("result", text=final)
+
+            yield Finished(final)
+
+        finally:
+            self.task = ""
+
+    async def warm_up(self) -> None:
+        """Start the agent now so the first task isn't slow."""
+        try:
+            await self._ensure_session()
+        except Exception as e:
+            log.warning("agent warm-up failed: %s", e)
+
+    async def interrupt(self) -> None:
+        """Stop the in-flight turn."""
+        if self._approval and not self._approval.done():
+            self._approval.set_result(False)
+
+    async def close(self) -> None:
         """Clean up resources."""
-        if self._browser:
-            await self._browser.close()
+        await self.browser.close()
