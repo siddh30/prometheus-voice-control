@@ -35,8 +35,9 @@ ensure_model() {
   echo "model server not answering; starting the container on the Spark..."
   ssh -o BatchMode=yes -o ConnectTimeout=10 spark docker start qwen4-35b-vllm > /dev/null || fail "could not reach the Spark / start qwen4-35b-vllm"
   if ! lsof -iTCP:8000 -sTCP:LISTEN > /dev/null 2>&1; then
-    echo "opening tunnel localhost:8000 -> spark:8000..."
-    nohup ssh -N -o ExitOnForwardFailure=yes -L 8000:127.0.0.1:8000 spark > "${TMPDIR:-/tmp}/deploy-tunnel.log" 2>&1 &
+    # A background tunnel that survives network changes and picks LAN at home, Tailscale away.
+    echo "installing the Spark tunnel (localhost:8000 -> spark:8000)..."
+    "$SRC/scripts/spark_tunnel.sh" install
   fi
   i=0
   while ! healthy; do

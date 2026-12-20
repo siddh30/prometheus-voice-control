@@ -50,7 +50,7 @@ flowchart LR
 
 **Setup steps:**
 1. Run vLLM on the Spark (see `~/llm/Qwen4-35B-Single-DGX-Spark/` for the setup script)
-2. From your Mac, create an SSH tunnel: `ssh -N -L 8000:127.0.0.1:8000 <spark-host>`
+2. From your Mac, install the tunnel: `scripts/spark_tunnel.sh install` (LAN at home, Tailscale away; see `docs/INSTALLATION.md`)
 3. In Prometheus config: `llm.provider: local`
 4. Prometheus calls `http://localhost:8000/v1` (the tunnel forwards to the Spark)
 

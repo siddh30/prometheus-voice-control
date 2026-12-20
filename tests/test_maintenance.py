@@ -20,8 +20,9 @@ def setup(tmp_path, idle=True, rss=500.0, cfg=None, summarizer=None):
     state = {"idle": idle}
 
     async def digest(text): return "Looking for PM jobs in NYC; shortlisted Stripe and Datadog."
+    async def nothing_learned(text): return {}                     # never call the real model from these tests
     m = Maintenance(Config({"memory": cfg or {}}), EventBus(), mem, lambda: state["idle"], lambda: runner,
-                    summarizer=summarizer or digest, rss=lambda: rss, data_dir=tmp_path)
+                    summarizer=summarizer or digest, rss=lambda: rss, data_dir=tmp_path, extractor=nothing_learned)
     return m, mem, runner, state
 
 

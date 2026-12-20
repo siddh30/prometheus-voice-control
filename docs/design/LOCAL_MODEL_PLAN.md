@@ -137,14 +137,14 @@ flowchart LR
 
 ## Open questions — need your call
 1. **Tool-call reliability** of Qwen4-35B for browser control → settle with the Phase-2 test first.
-2. **Networking path.** The app runs on the Mac; Qwen is on the Spark. vLLM binds `0.0.0.0:8000`, so the Mac could reach `http://192.168.1.221:8000/v1` directly on the LAN — but my notes say your Macs use an SSH tunnel. Which do you want? (Tunnel: `ssh -N -L 8000:127.0.0.1:8000 spark`, app uses `http://127.0.0.1:8000/v1`.)
+2. **Networking path.** The app runs on the Mac; Qwen is on the Spark. **Decided (2026-12-20):** vLLM binds `127.0.0.1:8000` on the Spark, so the Mac uses an SSH tunnel kept up by `scripts/spark_tunnel.sh` (LAN at home, Tailscale away); the app uses `http://127.0.0.1:8000/v1`.
 3. **Reasoning / sampling quirks.** My notes say Qwen4 rejects `reasoning_effort: medium`. Confirm the right settings for the agent.
 4. **Fallback.** Keep Claude as an automatic fallback when the local model is down/weak, or go fully local-only?
 5. **Phase-1 scope.** All secondary calls at once, or start with the lowest-risk (memory digests) and widen?
 
 ## Checklist
 - [ ] Agree Phase-1 scope + fallback behavior
-- [ ] Pick the networking path (LAN vs tunnel)
+- [x] Pick the networking path (tunnel: LAN at home, Tailscale away, `scripts/spark_tunnel.sh`)
 - [ ] Run the tool-call check (Phase 2)
 - [ ] Implement `OpenAICompatibleLLM` + config switch
 - [ ] Test router / chat / action-selection on Qwen

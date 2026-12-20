@@ -37,42 +37,21 @@ This will:
 - Install Playwright MCP globally using npm
 - Verify Node.js and npm are installed
 
-### 4. Set Up SSH Tunnel
+### 4. Set Up the Spark Tunnel
 
-Create a persistent SSH tunnel to Spark for vLLM access:
-
-```bash
-ssh -N -L 8000:127.0.0.1:8000 spark
-```
-
-Or set up a launch agent for automatic tunnel:
+vLLM on the Spark listens on its own `127.0.0.1:8000` only, so the Mac reaches it through an SSH tunnel. Install the
+background tunnel once:
 
 ```bash
-cat > ~/Library/LaunchAgents/com.prometheus.vllm-tunnel.plist << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.prometheus.vllm-tunnel</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/bin/ssh</string>
-        <string>-N</string>
-        <string>-L</string>
-        <string>8000:127.0.0.1:8000</string>
-        <string>spark</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-</dict>
-</plist>
-EOF
-
-launchctl load ~/Library/LaunchAgents/com.prometheus.vllm-tunnel.plist
+scripts/spark_tunnel.sh install   # runs now and at every login
+scripts/spark_tunnel.sh status    # route in use, and whether the model answers
 ```
+
+The app always calls `http://localhost:8000/v1`. The tunnel uses the `spark` entry in `~/.ssh/config`, whose `Match`
+rules pick the LAN name when the Spark answers on the home Wi-Fi and the Tailscale name otherwise (sample in the
+spark-launcher repo). Every 20 s it re-checks the route and reconnects when the network changes, including moving
+back to the LAN when you get home. On the same Wi-Fi the two routes measured the same (~28 ms health check), because
+Tailscale already goes direct over the LAN there.
 
 ### 5. Start Phoenix Telemetry
 
@@ -126,7 +105,7 @@ If you can't connect to vLLM:
 
 1. Check if Spark is running: `ssh spark 'curl http://localhost:8000/v1/models'`
 2. Verify SSH tunnel: `curl http://localhost:8000/v1/models`
-3. Restart the tunnel: `pkill -f "ssh -N -L 8000"` then recreate it
+3. Check the tunnel: `scripts/spark_tunnel.sh status` (log: `~/Library/Logs/spark-tunnel.log`); reinstall with `scripts/spark_tunnel.sh install`
 
 ### Phoenix Not Starting
 

@@ -47,3 +47,22 @@ commit it unless the user asks.
 ## 5. Known open problem (do not fix it on the Air)
 After the transcript is accepted, the browser plan fails at step 1 because the planner's "expected text" is a description,
 not text on the page. That is agent logic and belongs to Hermes: see `docs/hermes/HERMES_HANDOFF.md`.
+
+## 6. Done on the Air (2026-12-20)
+- Branch `single-mode`, pulled. Swift: Xcode 26.6 with `/usr/bin/swift` 6.3.3, no swiftly installed, so no toolchain
+  mismatch. Old `overlay/.build` deleted; the overlay builds clean.
+- Spark Launcher: one copy, in `~/Applications`; its script matches the private repo (same md5 once the trailing blank
+  line is ignored). A duplicate in `/Applications` was moved to the Trash. That copy matched too, so "looks different" was not
+  the script.
+- Removed (to the Trash): Prometheus Swarm, Prometheus TV and Prometheus Switch apps, their data folders and the swarm
+  worker LaunchAgent; Gstrl and Gstrl Object Trainer. Only Voice Control (single mode) is left.
+- New `scripts/spark_tunnel.sh` (installed as LaunchAgent `com.voicectl.spark-tunnel`): keeps `localhost:8000` forwarded
+  to the Spark, LAN at home and Tailscale away, and reconnects when the network changes. `deploy.sh` now installs it
+  instead of starting a one-off tunnel. vLLM binds `127.0.0.1:8000` on the Spark, so a tunnel is required.
+- Python: the dev `.venv` was 3.15 (no `onnxruntime` wheel) while `release.sh` builds on 3.14. Added `.python-version`
+  (3.14) and rebuilt `.venv`. `tests/` pass (362); the `test_maintenance` timing failure that blocked `deploy.sh` is fixed
+  (see `MAC_MINI.md` section 3).
+
+**Still to do on the Air:** the signing certificate "Voice Control Local Signing" does not exist yet (run
+`scripts/setup_signing.sh`, one password prompt), and the live app still runs the 2026-11-01 release from the old branch,
+so none of the single-mode code is live until `scripts/deploy.sh` runs.
