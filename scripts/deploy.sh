@@ -1,7 +1,7 @@
 #!/bin/sh
 # Deploy the working copy to the live Voice Control app with a chosen agent backend.
 #
-#   scripts/deploy.sh full [--reset-permissions]
+#   scripts/deploy.sh [--reset-permissions]      (same as "full")
 #                                           THE ONE COMMAND, end to end: signing cert (create/trust if needed) -> quit the app
 #                                           gracefully -> clear stale Accessibility/Input Monitoring entries (automatically when
 #                                           the signing identity was just fixed; --reset-permissions forces it for a stuck
@@ -21,7 +21,8 @@ set -e
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 CFG="${DEPLOY_CONFIG:-$SRC/config.yaml}"          # override only for testing
 BASE="$HOME/Library/Application Support/VoiceControl"
-CMD="${1:-check}"
+CMD="${1:-full}"
+case "$CMD" in --*) CMD=full ;; esac     # `deploy.sh --reset-permissions` = full with that flag
 NOTE="${2:-}"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -134,7 +135,7 @@ do_release() {  # backend note quit-flag
 
 case "$CMD" in
   full)
-    shift; FORCE_RESET=""
+    [ "$1" = full ] && shift; FORCE_RESET=""
     for a in "$@"; do case "$a" in --reset-permissions) FORCE_RESET=1 ;; esac; done
     # Reset or not is decided here, no flag needed: reset only when the installed app was signed with a different
     # identity than the one it is about to get (first time, or after the certificate was fixed). Otherwise grants are kept.
@@ -176,5 +177,5 @@ case "$CMD" in
     echo "$(date +%Y%m%d-%H%M%S)  rollback to $(basename "$PREV")" >> "$BASE/RELEASES.log"
     echo "Open Voice Control again."
     ;;
-  *) echo "usage: scripts/deploy.sh full [--reset-permissions] | reset-permissions | check | adk [note] | claude [note] | rollback" >&2; exit 2 ;;
+  *) echo "usage: scripts/deploy.sh [--reset-permissions] | reset-permissions | check | adk [note] | claude [note] | rollback" >&2; exit 2 ;;
 esac
