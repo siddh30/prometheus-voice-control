@@ -898,24 +898,45 @@ Phase 6 verified the code works with synthetic tasks and text-based testing. Pha
 
 #### 5. Phoenix Observability
 **What to test:**
-- Spans appear in Phoenix UI
+- Spans appear in Phoenix UI (Mac)
 - Tool calls traced correctly
 - Error spans captured
 - Performance metrics visible
 - Learning database updates logged
+- **Spans can be exported and analyzed on Spark**
+
+**Architecture:**
+- **Mac:** Phoenix UI for visual inspection (`http://localhost:6006`)
+- **Spark:** Phoenix collector for trace analysis and automation
+- **Both:** OTLP export from agent to Phoenix
+
+**Setup required:**
+1. **Mac side:**
+   - Run Phoenix: `phoenix serve`
+   - Verify UI at http://localhost:6006
+   - Check spans appear when agent runs
+
+2. **Spark side:**
+   - Run Phoenix collector: `phoenix serve --host 0.0.0.0`
+   - Configure agent to export to Spark: `http://<spark-ip>:6006`
+   - Verify traces arrive on Spark
+   - Set up automated trace analysis scripts
 
 **Verification:**
-- Open http://localhost:6006 in browser
-- Run a task, check spans appear
-- Verify tool call hierarchy
-- Check error traces
-- Confirm learning updates logged
+- Open http://localhost:6006 in browser on Mac
+- Run a task, check spans appear on Mac UI
+- Verify same spans appear on Spark collector
+- Check trace completeness (no missing spans)
+- Export traces from Spark for analysis
+- Create scripts to analyze trace patterns
 
 **Success criteria:**
 - 100% of tool calls traced
 - No missing spans
 - Errors properly categorized
 - Performance metrics accurate
+- Traces exported and analyzed on Spark
+- Automated trace analysis working
 
 ### Deliverables
 
@@ -983,7 +1004,7 @@ Phase 6 verified the code works with synthetic tasks and text-based testing. Pha
 - Phase 6 completed ✅
 - Mac with Chrome and microphone
 - vLLM running on Spark
-- Phoenix running on Mac
+- Phoenix running on both Mac (UI) and Spark (collector/analysis)
 
 ### Verification Checklist
 - [ ] Voice loop works end-to-end
