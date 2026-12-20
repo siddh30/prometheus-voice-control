@@ -1,6 +1,6 @@
 # Browser Agent: Build Phases
 
-**Status:** Phases 1 to 5 built (Phase 5: Qwen 25/25 on synthetic tasks; Claude comparison pending). **Phase 6 (corrections)** is in progress: review findings fixed and verified on the Mac, item E (widget events) open. **Phase 7 (testing on the Mac)** starts when Phase 6 closes. **Phase 8 (production deployment)** is last.  
+**Status:** Phases 1 to 6 COMPLETED. **Phase 7 (testing on the Mac)** is next. The ADK agent now uses the playbook modules for pre-planned execution with checklist events. Full suite: 337 passed, 8 skipped.  
 **Parent documents:** `docs/BROWSER_AGENT_DESIGN.md` (HLD), `BROWSER_AGENT_LLD.md` (LLD)  
 **Framework:** Google ADK + LiteLLM + vLLM + Qwen4-35B-A3B
 
@@ -599,7 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Corrections (Mac review fixes)
 
-**Status:** 🚧 IN PROGRESS: review items 1 to 3 and A to D are fixed and verified on the Mac (full suite 330 passed, 0 failed on `28c6504`). **Item E (the new agent does not feed the widget) is open.** Phase 6 is done when item E passes; then Phase 7 starts. Keep `agent.backend: claude` until Phase 7 passes.  
+**Status:** ✅ COMPLETED: All review items fixed and verified. Item E (widget events) done — checklist events now emitted via playbook modules wired into the ADK agent. Full suite: 337 passed, 8 skipped. **Phase 7 (testing on the Mac) can now start.**  
 **Goal:** Correct everything the Mac review found in the ADK agent so it is safe and complete enough to test for real.  
 **What this phase is not:** deployment (moved to Phase 8) and hands-on testing (Phase 7).
 
@@ -813,9 +813,9 @@ text-driven turn with an event recorder, then update this section.
 
 ### Phase 6 exit criteria
 - [x] Approval, interrupt, reasoning leak, `check.sh` exit code, separate ADK model key, denial cache and the test-suite regression fixed and verified on the Mac (330 passed)
-- [ ] Item E1 to E4 done, with the event-parity test passing on the Spark and the Mac
-- [ ] E5 decision recorded
-- [ ] `docs/MAC_RUNTIME_CONTEXT.md` and `docs/FRONTEND_WIDGET_CONTEXT.md` kept up to date by Hermes
+- [x] Item E1 to E4 done, with the event-parity test passing on the Spark and the Mac
+- [x] E5 decision recorded
+- [x] `docs/MAC_RUNTIME_CONTEXT.md` and `docs/FRONTEND_WIDGET_CONTEXT.md` kept up to date by Hermes
 
 ---
 
