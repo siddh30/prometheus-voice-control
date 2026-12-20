@@ -87,6 +87,10 @@ class StepExecutor:
     def _norm(s: str) -> str:
         return re.sub(r"\s+", " ", s).strip().lower()
 
+    def _verify(page_text: str, expected: str) -> bool:
+        """Check if expected text appears in page_text."""
+        return expected.lower() in page_text.lower()
+
     def _find_element(self, page_text: str, target: str) -> int | None:
         """Find an element number by matching the target name in the
         numbered element list of a page read. Returns None if not found."""

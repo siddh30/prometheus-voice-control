@@ -29,6 +29,7 @@ from google.adk.tools import FunctionTool
 from google.genai import types
 
 from voicectl.agents.browser import BrowserBackend, default_browser
+from voicectl.agents.playbook import Plan, Step, StepExecutor
 from voicectl.agents.risk import JevRisk
 from voicectl.core.config import Config, ROOT
 from voicectl.core.events import EventBus
@@ -102,6 +103,7 @@ class PrometheusBrowserAgent:
         self._approval: asyncio.Future[bool] | None = None
         self._current_task: asyncio.Task | None = None  # Track in-flight turn for cancellation
         self._denied_actions: set[str] = set()  # Remember denied actions for the current turn
+        self._current_plan: Plan | None = None  # Current plan being executed
         self.timeline = None
         self.mode_name = "agent"
         self.task = ""
@@ -150,6 +152,31 @@ class PrometheusBrowserAgent:
 
     def _create_tools(self) -> list[FunctionTool]:
         """Create ADK FunctionTools for browser actions."""
+
+        async def plan(goal: str) -> str:
+            """Generate a step-by-step plan for the task and execute it."""
+            self.bus.publish("state", state="thinking")
+            
+            # Create a plan by calling the model
+            plan_result = await self._generate_plan(goal)
+            
+            # Emit checklist event with the plan items
+            self._emit_checklist(plan_result)
+            
+            # Execute the plan using StepExecutor.run()
+            executor = StepExecutor(self.browser, self.bus)
+            step_results = await executor.run(plan_result)
+            
+            # Build summary
+            summary_lines = []
+            for i, result in enumerate(step_results):
+                if result.ok:
+                    summary_lines.append(f"✓ Step {i+1}: {result.step.action}")
+                else:
+                    summary_lines.append(f"✗ Step {i+1}: {result.step.action} - {result.detail}")
+            
+            self.bus.publish("state", state="idle")
+            return "\n".join(summary_lines)
 
         async def browser_goto(url: str) -> str:
             """Navigate to a URL and return page text."""
@@ -252,6 +279,7 @@ class PrometheusBrowserAgent:
                 raise
 
         return [
+            FunctionTool(func=plan),
             FunctionTool(func=browser_goto),
             FunctionTool(func=browser_read),
             FunctionTool(func=browser_click),
@@ -284,7 +312,11 @@ class PrometheusBrowserAgent:
             instruction=(
                 "You are a browser automation agent. You help users complete tasks "
                 "by navigating websites, clicking elements, typing text, and extracting "
-                "information. Always be precise and confirm actions before executing them."
+                "information. "
+                "\n\nFor multi-step tasks, ALWAYS use the 'plan' tool first to create and execute a step-by-step plan. "
+                "The plan tool will generate the steps, show a checklist, and execute them in order. "
+                "Only use individual browser tools (browser_goto, browser_click, etc.) for single quick actions. "
+                "Always be precise and confirm actions before executing them."
             ),
             tools=tools,
         )
@@ -329,6 +361,87 @@ class PrometheusBrowserAgent:
             return ""
         lines = [f"- You asked: {u[:200]} | I said: {a[:300]}" for u, a in self.memory.recent_turns(n)]
         return "\n".join(lines)
+
+    async def _generate_plan(self, goal: str) -> Plan:
+        """Generate a step-by-step plan for the goal using the model."""
+        # Build a prompt asking the model to create a plan
+        prompt = f"""Create a step-by-step plan for this task: {goal}
+
+Return a JSON object with:
+{{
+  "goal": "the goal",
+  "steps": [
+    {{"action": "goto", "value": "URL", "expect": "expected text on page"}},
+    {{"action": "click", "target": "element text", "expect": "expected text after click"}},
+    {{"action": "type", "target": "element text", "value": "text to type", "expect": "expected result"}},
+    {{"action": "scroll", "value": "down or up", "expect": ""}},
+    {{"action": "read", "expect": ""}}
+  ]
+}}
+
+Only return the JSON, no explanation."""
+
+        # Call the model to generate the plan
+        import litellm
+        response = await litellm.acompletion(
+            model=f"openai/{self.config.get('agent.adk.model', 'Qwen4-35B-A3B')}",
+            messages=[{"role": "user", "content": prompt}],
+            api_base="http://localhost:8000/v1",
+            api_key="not-needed",
+            temperature=0,
+        )
+        
+        # Parse the response into a Plan object
+        import json
+        try:
+            content = response.choices[0].message.content if response.choices else None
+            if not content:
+                raise ValueError("Empty response from model")
+            plan_data = json.loads(content)
+            plan = Plan(goal=plan_data["goal"])
+            for step_data in plan_data["steps"]:
+                plan.add(
+                    action=step_data["action"],
+                    target=step_data.get("target", ""),
+                    value=step_data.get("value", ""),
+                    expect=step_data.get("expect", ""),
+                    submit=step_data.get("submit", False),
+                    optional=step_data.get("optional", False),
+                )
+            return plan
+        except Exception as e:
+            log.error(f"Failed to parse plan: {e}")
+            # Return a simple single-step plan as fallback
+            plan = Plan(goal=goal)
+            plan.add("read")
+            return plan
+
+    def _emit_checklist(self, plan: Plan) -> None:
+        """Emit a checklist event from a Plan object."""
+        if not plan.steps:
+            return
+        
+        items = []
+        for step in plan.steps:
+            # Build description for the step
+            if step.action == "goto":
+                desc = f"Go to {step.value}"
+            elif step.action == "click":
+                desc = f"Click '{step.target}'"
+            elif step.action == "type":
+                desc = f"Type '{step.value[:30]}' into '{step.target}'"
+            elif step.action == "scroll":
+                desc = f"Scroll {step.value}"
+            else:
+                desc = step.action
+            
+            items.append({
+                "text": desc,
+                "status": "pending"
+            })
+        
+        self.checklist = items
+        self.bus.publish("checklist", items=items, summary=f"Plan for: {plan.goal}")
 
     def _system_prompt(self) -> str:
         base = (ROOT / "prompts" / "agent_prompt.txt").read_text()
