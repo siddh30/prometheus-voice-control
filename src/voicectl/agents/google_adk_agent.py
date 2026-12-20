@@ -287,8 +287,12 @@ class PrometheusBrowserAgent:
         if not RISKY_WORDS.search(blob):
             return True
 
+        # Key on tool_name + element index (what is actually clicked or typed into)
+        # This prevents the model from bypassing by rewriting descriptions
+        element_index = tool_input.get('index', 'unknown')
+        action_key = f"{tool_name}:index_{element_index}"
+
         # Check if this action was already denied in this turn
-        action_key = f"{tool_name}:{blob[:100]}"
         if action_key in self._denied_actions:
             log.info("Action already denied in this turn: %s", action_key)
             return False
