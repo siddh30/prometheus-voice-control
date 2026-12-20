@@ -24,6 +24,9 @@ VER="v$N"
 REL="$BASE/releases/$VER"
 NOTE="${1:-no note}"
 mkdir -p "$REL" "$BASE/data" "$BASE/phoenix_data"
+# An interrupted or failed run must not leave a half-built version folder behind.
+DONE=""
+trap '[ -n "$DONE" ] || { rm -rf "$REL"; echo "release $VER did not finish; its folder was removed" >&2; }' EXIT
 
 echo "1/6 snapshot of the code"
 # graphify-out, CLAUDE.md and .claude/settings.json are developer tooling: the agent loads project settings from the release folder, so keep them out
@@ -65,6 +68,7 @@ echo "6/6 the app, pointed at this release"
 "$SRC/scripts/build_app.sh" "$REL"
 
 ln -sfn "$REL" "$BASE/current"
+DONE=1
 echo "$N" > "$BASE/VERSION"
 echo "$TS  $VER  $NOTE" >> "$BASE/RELEASES.log"
 ls -1dt "$BASE"/releases/* | tail -n +6 | xargs -I{} rm -rf "{}" 2>/dev/null || true

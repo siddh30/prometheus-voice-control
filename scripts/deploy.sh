@@ -1,22 +1,22 @@
 #!/bin/sh
 # Deploy the working copy to the live Voice Control app with a chosen agent backend.
 #
-#   scripts/deploy.sh full [--no-quit] [--reset-permissions]
+#   scripts/deploy.sh full [--reset-permissions]
 #                                           THE ONE COMMAND, end to end: signing cert (create/trust if needed) -> quit the app
 #                                           gracefully -> clear stale Accessibility/Input Monitoring entries (automatically when
 #                                           the signing identity was just fixed; --reset-permissions forces it for a stuck
 #                                           "Allow Voice Control" warning) -> model server + tunnel if needed -> preflight ->
-#                                           config + release (v1, v2, ...) -> open the app. --no-quit refuses to run if the app is open.
+#                                           config + release (v1, v2, ...) -> open the app.
 #   scripts/deploy.sh reset-permissions     just clear those entries (app must be closed)
 #   scripts/deploy.sh check                 read-only preflight: changes nothing
-#   scripts/deploy.sh adk    ["note"]       release with agent.backend=adk + browser.backend=playwright
+#   scripts/deploy.sh adk    ["note"]       (quits the app first) release with agent.backend=adk + browser.backend=playwright
 #   scripts/deploy.sh claude ["note"]       release with agent.backend=claude (the way back; browser.backend untouched)
 #   scripts/deploy.sh rollback              point the app at the previous release (no code change)
 #
 # 'full' starts the Spark model container (docker start, idempotent) and the SSH tunnel only when localhost:8000 is not
 # already answering. It never starts a second model server, never touches Phoenix (the app starts its own), never kills
 # a process, and never overwrites config.yaml. It edits exactly the keys named above, in place, and keeps config.yaml.bak.
-# It refuses to run while Voice Control is open. Quit the app first.
+# Every command that replaces the app quits Voice Control gracefully first, always.
 set -e
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 CFG="${DEPLOY_CONFIG:-$SRC/config.yaml}"          # override only for testing
@@ -99,9 +99,8 @@ reset_permissions() {
   ok "cleared Accessibility and Input Monitoring entries; allow them again when the app asks"
 }
 
-quit_app() {
+quit_app() {  # always: the app is never replaced while open
   app_running || return 0
-  [ "$1" = "--quit-app" ] || fail "Voice Control is running. Quit it first, or pass --quit-app to quit it gracefully."
   echo "quitting Voice Control..."
   osascript -e 'tell application "Voice Control" to quit' > /dev/null 2>&1 || true
   i=0; while app_running; do i=$((i+1)); [ $i -gt 20 ] && fail "Voice Control did not quit"; sleep 1; done
@@ -124,9 +123,9 @@ do_release() {  # backend note quit-flag
   [ "$1" = adk ] && set_key "$CFG" browser backend playwright
   echo "config: agent.backend=$1$([ "$1" = adk ] && echo ', browser.backend=playwright')  (previous file: $CFG.bak)"
   rc=0; "$SRC/scripts/release.sh" "$2" || rc=$?
-  if [ $rc -eq 3 ] && [ "$3" = --quit-app ]; then
+  if [ $rc -eq 3 ]; then
     echo "the app was reopened during the deploy; quitting it again and retrying once"
-    quit_app --quit-app
+    quit_app
     "$SRC/scripts/release.sh" "$2"
   elif [ $rc -ne 0 ]; then
     exit $rc
@@ -135,8 +134,8 @@ do_release() {  # backend note quit-flag
 
 case "$CMD" in
   full)
-    shift; QUIT=--quit-app; FORCE_RESET=""
-    for a in "$@"; do case "$a" in --no-quit) QUIT="" ;; --reset-permissions) FORCE_RESET=1 ;; esac; done
+    shift; FORCE_RESET=""
+    for a in "$@"; do case "$a" in --reset-permissions) FORCE_RESET=1 ;; esac; done
     # Reset or not is decided here, no flag needed: reset only when the installed app was signed with a different
     # identity than the one it is about to get (first time, or after the certificate was fixed). Otherwise grants are kept.
     RESET="$FORCE_RESET"
@@ -145,15 +144,15 @@ case "$CMD" in
     "$SRC/scripts/setup_signing.sh"
     ensure_model
     preflight adk --skip-app-check          # slow checks (tests) first, so the app is closed only right before the release
-    quit_app "$QUIT"
+    quit_app
     if [ -n "$RESET" ]; then reset_permissions; else ok "keeping existing Accessibility / Input Monitoring grants"; fi
-    do_release adk "deploy.sh full" "$QUIT"
+    do_release adk "deploy.sh full"
     open "$APP"
     echo
     echo "Voice Control is open. Allow Accessibility / Input Monitoring if asked, then test: dictation, Ctrl+F10 (agent), approval Deny/Approve, Esc mid-turn."
     ;;
   reset-permissions)
-    app_running && fail "Voice Control is running. Quit it first."
+    quit_app
     reset_permissions
     ;;
   check)
@@ -161,13 +160,14 @@ case "$CMD" in
     echo "preflight passed for 'adk'"
     ;;
   adk|claude)
-    preflight "$CMD"
-    do_release "$CMD" "${NOTE:-deploy.sh $CMD}" ""
+    preflight "$CMD" --skip-app-check
+    quit_app
+    do_release "$CMD" "${NOTE:-deploy.sh $CMD}"
     echo
     echo "Next: open Voice Control, press Ctrl+F10. Roll back with: scripts/deploy.sh claude   (or: scripts/deploy.sh rollback)"
     ;;
   rollback)
-    app_running && fail "Voice Control is running. Quit it first."
+    quit_app
     PREV=$(ls -1dt "$BASE"/releases/* | sed -n 2p)
     [ -n "$PREV" ] || fail "no previous release to roll back to"
     echo "rolling back to $PREV"
@@ -176,5 +176,5 @@ case "$CMD" in
     echo "$(date +%Y%m%d-%H%M%S)  rollback to $(basename "$PREV")" >> "$BASE/RELEASES.log"
     echo "Open Voice Control again."
     ;;
-  *) echo "usage: scripts/deploy.sh full [--no-quit] [--reset-permissions] | reset-permissions | check | adk [note] | claude [note] | rollback" >&2; exit 2 ;;
+  *) echo "usage: scripts/deploy.sh full [--reset-permissions] | reset-permissions | check | adk [note] | claude [note] | rollback" >&2; exit 2 ;;
 esac
