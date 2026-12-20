@@ -105,6 +105,17 @@ What keeps going wrong, and what to do about it:
 7. **Changing shared defaults.** A shared config default (`agent.backend`, `agent.model`) was switched to the untested path.
    Keep the working default until the new path is verified end to end.
 
+## 12. Instructions and scripts that touch the user's machine (added after the Phase 7 review)
+- **Never overwrite a config file with `cat >`.** Change only the keys you need (read the file, edit, show the diff).
+- **Never `pkill`, restart or replace a service you did not start.** Check what is already running first (`ss -tlnp`,
+  `docker ps`, `lsof -iTCP -sTCP:LISTEN`) and reuse it. Say what you will leave alone.
+- **Check what a service is bound to.** `127.0.0.1:8000` is not reachable at the machine's LAN IP. Test the exact URL you
+  tell the user to use from the machine that will use it.
+- **Use paths that exist on the target machine.** A Spark path is not a Mac path.
+- **Do not add scripts that duplicate what already works.** Reuse the existing launcher, the existing tunnel and
+  `scripts/phoenix.sh`; automating something that already runs is how a working service gets broken.
+- **Run your instructions before sending them**, and state that you did. Setup text that was never run is a guess.
+
 ## 9. Pre-push checklist (copy into your reply)
 - [ ] Every import verified against the installed package
 - [ ] Every external name or value read from the real system

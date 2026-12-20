@@ -800,6 +800,33 @@ timing check and the full test suite on the Mac, then update this section.
 
 **Duration:** 3-5 days
 
+### ⚠️ Mac review of the Phase 7 instructions and scripts (Claude, 2026-12-19) — read this before anything below
+**Do NOT run `scripts/deploy_mac_app.py` or `scripts/setup_phoenix_mac.py` as written, and do not give the user the
+"Mac Setup Instructions" message from Discord.** Each point below was checked against the real Spark and Mac.
+
+| # | Problem | Evidence |
+|---|---|---|
+| 1 | vLLM is **not** reachable at `<SPARK_IP>:8000`. | On the Spark it listens only on `127.0.0.1:8000`, inside the docker container `qwen4-35b-vllm`. `curl http://<spark-ip>:8000/health` from the Mac gives no answer; `curl http://localhost:8000/health` through the SSH tunnel gives 200. |
+| 2 | `deploy_mac_app.py` would try to start a **second** 35B server. | Its health check uses the LAN IP, so it always fails and it runs `uv run vllm serve Qwen/Qwen4-35B-A3B --host 0.0.0.0` over SSH. `uv` is not on the Spark's non-login PATH, the served model is a different local snapshot, and a second server would fight for the GPU and port 8000. The real server is started with `docker start qwen4-35b-vllm` (the Mac "Spark Launcher" app does this). |
+| 3 | The suggested `cat > config.yaml` **overwrites the whole config file** and deletes the user's settings. | It replaces `config.yaml` (speech, hotkeys, action, agent, ...). Change single keys only. |
+| 4 | The config keys `litellm.api_base`, `litellm.api_key` and `telemetry.phoenix.*` are read by nothing. | The code hardcodes `http://localhost:8000/v1` (`google_adk_agent.py`) and the tracer defaults to `http://localhost:6006`. |
+| 5 | Phoenix steps collide and kill the user's running process. | `setup_phoenix_mac.py` runs `pkill -f 'phoenix serve'` (kills the Phoenix already on the Mac). It starts Phoenix on the Spark's 6006 **and** reverse-forwards the Mac's 6006 to it (`ssh -R 6006:localhost:6006`), so the two clash. `uv run phoenix` is not in the project environment; Phoenix runs as a tool via `scripts/phoenix.sh`. The Mac app can write traces to the Mac's own Phoenix; a Spark collector is not needed for this test. |
+| 6 | Paths and troubleshooting commands are wrong for the Mac. | `~/projects/mini/prometheus-voice-control` exists only on the Spark (the Mac repo is wherever the user cloned it). `pkill -f vllm` does not stop a docker container; use `docker stop qwen4-35b-vllm` / `docker start ...`. |
+| 7 | Correct: **Ctrl+F10** (`hotkeys.prometheus: f10`). | `config.yaml`. |
+
+**Corrected Mac procedure (use this instead)**
+1. Model server: run the Spark Launcher app (or `ssh spark docker start qwen4-35b-vllm`). Tunnel: `ssh -N -L 8000:127.0.0.1:8000 spark`. Check: `curl http://localhost:8000/health` returns 200.
+2. Phoenix: `./scripts/phoenix.sh` (UI at `http://localhost:6006`). If it is already running, leave it.
+3. Config: change **only** `agent.backend: adk` and `browser.backend: playwright` (`browser.headless: false` for the first sign-in). Do not overwrite the file. `agent.adk.model` already defaults to `Qwen4-35B-A3B`.
+4. Run `uv run voicectl`, press Ctrl+F10, say "Open example.com".
+5. Then the checklist: risky command on a local test page with Deny and Approve, Esc during a live turn, and a span in Phoenix.
+6. When finished, set `agent.backend` back to `claude` until the user decides to switch.
+
+**What Hermes must do next**
+- Fix both scripts or delete them: they must be idempotent, must check `localhost:8000` (tunnel), must never `pkill` a process they did not start, must never start a second model server or overwrite `config.yaml`, and must print only commands that were run in a clean shell.
+- Rewrite the "Deployment Automation" section below to match the corrected procedure.
+- Before giving the user any setup instructions: run every command, check every network assumption (what a service is bound to, which machine a path exists on), and list what you did not run. See `docs/HERMES_ENGINEERING_RULES.md`, section 7 and 11.
+
 ### Overview
 
 Phase 6 verified the code works with synthetic tasks and text-based testing. Phase 7 tests the full system end-to-end with:
