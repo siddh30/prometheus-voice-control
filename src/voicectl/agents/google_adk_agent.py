@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import litellm
 from google.adk.agents import Agent
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.runners import Runner
@@ -109,6 +108,8 @@ class PrometheusBrowserAgent:
 
     def _setup_litellm(self) -> None:
         """Configure LiteLLM to use the local vLLM endpoint."""
+        import litellm
+
         model_name = self.config.get("agent.adk.model", "Qwen4-35B-A3B")
         litellm.model_list = [
             {
