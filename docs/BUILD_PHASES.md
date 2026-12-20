@@ -599,6 +599,7 @@ capability — the model never got a chance to navigate.
 
 ## Phase 6: Production Deployment
 
+**Status:** 🚧 IN PROGRESS — ADK agent wired into app, ready for Mac testing  
 **Goal:** Deploy the browser agent to production.
 
 **Duration:** 2-3 days
