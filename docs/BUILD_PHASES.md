@@ -765,6 +765,18 @@ notices. **(untested in the widget; derived from the code)**
 | E4 | Every event passes `validate_event` (`src/voicectl/api/events.py`); no blocking calls in the agent (the widget flags silence after 8 s). | The test calls `validate_event` on every captured event. Run the **full** suite and paste the output. |
 | E5 | Decide and write down: does the ADK agent need the old `screen_*` / `computer_action` tools (screenshots, mouse, keys outside the page)? The design says real Chrome plus the browser backends; the old agent had both. | A one-paragraph decision in `docs/BROWSER_AGENT_DESIGN.md`. If yes, wire `input_request` through `RequestBroker`. |
 
+**Mac re-verification on `29a3a93` (Claude, 2026-12-20), real two-click turn with an event recorder, full suite 336 passed:**
+
+| Item | Result | What Hermes still has to do |
+|---|---|---|
+| E2 steps and `acting` | **Mostly done.** Events were `checklist` 1, `state` 3, `step` 4, `result` 1. States `thinking`, `acting`, `acting`; each step has start and done; all events pass `validate_event`. | After the result, return the widget to `idle` (or `done`). The turn currently ends in `acting`. |
+| E1 checklist | **Not done.** The checklist is published once with 0 items. | Publish the plan as items and update each item's status as its step starts and finishes. A test with a 3-step fake plan must assert 3 items and the status changes. |
+| E3 `error` / `notice` | **Not done.** None seen. | Publish `error` when a tool fails and `notice` on a budget stop. A test with a failing fake tool must assert an `error` event. |
+| Unwired modules | `playbook`, `safety_gate`, `page_reader`, `route_matcher`, `screenshot_fallback` and `slot_router` are still not used by `PrometheusBrowserAgent` (grep count 0); only tests import them. | Either wire them into the agent (the plan is what feeds E1) or record in this file why not. Two approval systems exist today; pick one. |
+| E5 | Open. | Record the screen-tools decision in `docs/BROWSER_AGENT_DESIGN.md`. |
+
+Proof wanted with the next push: an event-recorder test that drives `stream_turn` end to end (not `StepExecutor` alone) and asserts the checklist items, the final `idle`/`done` state and an `error` case.
+
 `session` and `cost` are optional; add them only if cheap. Mac re-verification (Claude): run the event-parity test, the full suite, and a
 text-driven turn with an event recorder, then update this section.
 
