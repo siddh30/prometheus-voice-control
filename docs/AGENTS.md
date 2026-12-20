@@ -33,7 +33,8 @@ This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses o
 
 **Everything still undecided is in "Open questions and options" at the end of `docs/BROWSER_AGENT_DESIGN.md`. Work through those with the user.**
 
-## Build order (proposal)
+## Build order (older proposal: the current plan and status are in `docs/BUILD_PHASES.md`)
+Phase 6 is corrections (open: item E, widget events), Phase 7 is testing on the Mac, Phase 8 is production deployment. Check `docs/BUILD_PHASES.md` before starting anything; this list is kept for history.
 1. Fix the Swift build toolchain on the Mac (the overlay does not build: `-target-arch-variant`, "no such module Combine").
 2. Write the evaluation set (20 to 30 real tasks) and measure Claude and Qwen. Run it with thinking off and with `high`.
 3. `ask_user` and `browser_upload`.
@@ -42,9 +43,9 @@ This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses o
 6. Domain knowledge injection.
 
 ## Rules
-- Work on a branch named `hermes/<task>`. Never commit to `single-mode`, never force-push, never push to GitHub (the Spark has no write credentials; commit locally and tell the user).
+- **Commit and push to `single-mode`** (the user's standing instruction; no `hermes/<task>` branches). Never force-push, never rewrite history, and always `git pull --rebase` first so you do not overwrite the user's or Claude's commits. Push only after the full test suite and `scripts/check.sh` pass (paste the output). Never push `.env`, `.claude/settings.json` or anything with secrets.
 - This repo is **public**. Never put personal data in it: no profile, CV, salary or resume content, and no secrets.
-- The app is macOS-only. You can edit the code on the Spark but not run it. Say plainly that Swift and browser behaviour are untested.
+- The app is macOS-only. You can edit the code on the Spark but not run it. Say plainly that Swift, the widget, the voice loop and real-Chrome behaviour are untested. Do not build, release or restart the user's app, and do not touch the Mac's services (see `docs/MAC_RUNTIME_CONTEXT.md`).
 - Before claiming something works, show the command and its output.
 
 ## Feedback from review (Claude, 2026-12-19) — read before every task
