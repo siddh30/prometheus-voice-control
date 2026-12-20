@@ -14,7 +14,7 @@ log = logging.getLogger("voicectl.stt")
 
 # What speech models "hear" in silence and noise (they were trained on subtitled videos).
 HALLUCINATIONS = re.compile(r"thanks? for watching|thank you for watching|like and subscribe|please subscribe|subscribe to (my|the|our)|see you (in|on) the next|"
-                            r"subtitles? by|amara\.org|www\.|\.com\b|^\W*(\[?music\]?|\(?applause\)?|you)\W*$", re.I)
+                            r"subtitles? by|amara\.org|^\W*(\[?music\]?|\(?applause\)?|you)\W*$", re.I)
 
 
 def clean_transcript(text: str, hint: str | None = None, language: str | None = "en") -> str:
