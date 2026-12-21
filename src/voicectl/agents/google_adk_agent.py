@@ -29,7 +29,7 @@ from google.adk.tools import FunctionTool
 from google.genai import types
 
 from voicectl.agents.browser import BrowserBackend, default_browser
-from voicectl.agents.playbook import Plan, Step, StepExecutor, FallbackLadder
+from voicectl.agents.playbook import Plan, Step, StepExecutor, FallbackLadder, StepFailure
 from voicectl.agents.risk import JevRisk
 from voicectl.core.config import Config, ROOT
 from voicectl.core.events import EventBus
@@ -89,6 +89,11 @@ class PrometheusBrowserAgent:
     for browser automation.
     """
 
+    # Stop the turn after this many browser actions fail in a row, so a model
+    # stuck on a dead element gets a clear spoken message instead of looping
+    # to the event limit.
+    MAX_CONSECUTIVE_FAILURES = 3
+
     def __init__(
         self,
         config: Config,
@@ -118,6 +123,7 @@ class PrometheusBrowserAgent:
         self._current_task: asyncio.Task | None = None  # Track in-flight turn for cancellation
         self._denied_actions: set[str] = set()  # Remember denied actions for the current turn
         self._approved_actions: set[str] = set()  # Remember approved actions for the current turn
+        self._consecutive_failures: int = 0  # Failed browser actions in a row (loop guard)
         self._current_plan: Plan | None = None  # Current plan being executed
         self.timeline = None
         self.mode_name = "agent"
@@ -176,6 +182,26 @@ class PrometheusBrowserAgent:
     def respond_approval(self, approved: bool) -> None:
         if self._approval and not self._approval.done():
             self._approval.set_result(bool(approved))
+
+    def _fail_step(self, step_text: str, exc: Exception) -> str:
+        """Publish a failed step and return the error as the tool's result.
+
+        Returning instead of raising is deliberate: Google ADK treats an
+        exception raised inside a tool as fatal for the node, so the model
+        never sees the error and the whole turn dies. Handing the failure back
+        as the tool result lets the model re-read the page and retry. The
+        failed step is still published to the card and counted for the
+        consecutive-failure loop guard.
+        """
+        log.warning("Step failed: %s: %s", step_text, exc)
+        self.last_step = step_text
+        self._consecutive_failures += 1
+        self.bus.publish("step", text=step_text, done=False, failed=True)
+        return f"Failed: {exc}"
+
+    def _failure_cap_reached(self) -> bool:
+        """True when browser actions have failed too many times in a row."""
+        return self._consecutive_failures >= self.MAX_CONSECUTIVE_FAILURES
 
     def _create_tools(self) -> list[FunctionTool]:
         """Create ADK FunctionTools for browser actions."""
@@ -238,8 +264,23 @@ class PrometheusBrowserAgent:
             executor = StepExecutor(self.browser, self.bus,
                                     approval_callback=check_step_approval,
                                     ladder=ladder)
-            step_results = await executor.run(plan_result,
-                                              status_callback=update_checklist_status)
+            # A non-optional step failure is raised by StepExecutor.run. Catch
+            # it here and return a message: letting it escape would make ADK
+            # treat the whole turn as fatal (hand-off item 1a/1).
+            try:
+                step_results = await executor.run(plan_result,
+                                                  status_callback=update_checklist_status)
+            except StepFailure as e:
+                log.error("Plan step failed: %s", e)
+                self.bus.publish("error", message=f"Plan step failed: {e}")
+                self.bus.publish("state", state="idle")
+                return (f"Failed: {e}. I can re-read the page or try a "
+                        f"different approach.")
+            except Exception as e:
+                log.error("Plan execution error: %s", e)
+                self.bus.publish("error", message=f"Plan execution error: {e}")
+                self.bus.publish("state", state="idle")
+                return f"Failed: {e}"
 
             # Build summary
             summary_lines = []
@@ -254,105 +295,119 @@ class PrometheusBrowserAgent:
 
         async def browser_goto(url: str) -> str:
             """Navigate to a URL and return page text."""
-            self.bus.publish("step", text=f"goto: {url}", done=False)
+            step_text = f"goto: {url}"
+            self.bus.publish("step", text=step_text, done=False)
             self.bus.publish("state", state="acting")
             try:
                 result = await self.browser.goto(url)
-                self.bus.publish("step", text=f"goto: {url}", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text=f"goto: {url}", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_read() -> str:
             """Read current page text and elements."""
-            self.bus.publish("step", text="read page", done=False)
+            step_text = "read page"
+            self.bus.publish("step", text=step_text, done=False)
             try:
                 result = await self.browser.read()
-                self.bus.publish("step", text="read page", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text="read page", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_click(index: int, description: str) -> str:
             """Click an element by index. Checks for risky actions and asks for approval if needed."""
-            self.bus.publish("step", text=f"click: {description}", done=False)
+            step_text = f"click: {description}"
+            self.bus.publish("step", text=step_text, done=False)
             self.bus.publish("state", state="acting")
             # Check if this is a risky click. Pass the index so the approval
             # key is element-specific: denying/approving one element must not
             # auto-decide a different element later in the same turn.
             if not await self._check_approval("browser_click", {"description": description, "index": index}):
-                self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
+                self.bus.publish("step", text=step_text, done=False, failed=True)
                 return f"Action not approved: {description}"
             try:
                 result = await self.browser.click(index)
-                self.bus.publish("step", text=f"click: {description}", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text=f"click: {description}", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
             """Type text into an input. Checks for risky actions and asks for approval if needed."""
-            self.bus.publish("step", text=f"type: {text[:50]}", done=False)
+            step_text = f"type: {text[:50]}"
+            self.bus.publish("step", text=step_text, done=False)
             self.bus.publish("state", state="acting")
             # Check if this is a risky type action (especially if submit=True)
             blob = f"{text} {'submit' if submit else ''}"
             if not await self._check_approval("browser_type", {"text": blob}):
-                self.bus.publish("step", text=f"type: {text[:50]}", done=False, failed=True)
+                self.bus.publish("step", text=step_text, done=False, failed=True)
                 return f"Action not approved: type {text[:50]}"
             try:
                 result = await self.browser.type(index, text, submit)
-                self.bus.publish("step", text=f"type: {text[:50]}", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text=f"type: {text[:50]}", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
             """Scroll the page."""
-            self.bus.publish("step", text=f"scroll: {direction}", done=False)
+            step_text = f"scroll: {direction}"
+            self.bus.publish("step", text=step_text, done=False)
             try:
                 result = await self.browser.scroll(direction, amount)
-                self.bus.publish("step", text=f"scroll: {direction}", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text=f"scroll: {direction}", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_back() -> str:
             """Go back in history."""
-            self.bus.publish("step", text="go back", done=False)
+            step_text = "go back"
+            self.bus.publish("step", text=step_text, done=False)
             try:
                 result = await self.browser.back()
-                self.bus.publish("step", text="go back", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text="go back", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_forward() -> str:
             """Go forward in history."""
-            self.bus.publish("step", text="go forward", done=False)
+            step_text = "go forward"
+            self.bus.publish("step", text=step_text, done=False)
             try:
                 result = await self.browser.forward()
-                self.bus.publish("step", text="go forward", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result
             except Exception as e:
-                self.bus.publish("step", text="go forward", done=False, failed=True)
-                raise
+                return self._fail_step(step_text, e)
 
         async def browser_screenshot() -> bytes:
             """Take a screenshot."""
-            self.bus.publish("step", text="screenshot", done=False)
+            step_text = "screenshot"
+            self.bus.publish("step", text=step_text, done=False)
             try:
                 result = await self.browser.screenshot()
-                self.bus.publish("step", text="screenshot", done=True)
+                self._consecutive_failures = 0
+                self.bus.publish("step", text=step_text, done=True)
                 return result[0] if result else b""
             except Exception as e:
-                self.bus.publish("step", text="screenshot", done=False, failed=True)
-                raise
+                # Returns bytes, so unlike the text tools it cannot return a
+                # "Failed:" string; mark the step failed and count it instead.
+                log.warning("Step failed: %s: %s", step_text, e)
+                self.last_step = step_text
+                self._consecutive_failures += 1
+                self.bus.publish("step", text=step_text, done=False, failed=True)
+                return b""
 
         return [
             FunctionTool(func=plan),
@@ -689,6 +744,7 @@ Only return the JSON, no explanation."""
         # Clear approval memory for new turn
         self._denied_actions.clear()
         self._approved_actions.clear()
+        self._consecutive_failures = 0
 
         # Create a task to track this turn for cancellation
         self._current_task = asyncio.current_task()
@@ -709,6 +765,7 @@ Only return the JSON, no explanation."""
             # Run the agent
             events = []
             step_count = 0
+            failure_stop = False  # set when the consecutive-failure cap trips
             async for event in runner.run_async(
                 user_id="user",
                 session_id=session_id,
@@ -740,8 +797,25 @@ Only return the JSON, no explanation."""
                     self.bus.publish("notice", text="Step limit reached, stopping turn")
                     break
 
+                # Loop guard: stop after too many failed browser actions in a
+                # row so a model stuck on a dead element gets a clear spoken
+                # message instead of burning the whole event limit (item 1a).
+                if self._failure_cap_reached():
+                    log.warning("Agent failed %d actions in a row, stopping",
+                                self._consecutive_failures)
+                    failure_stop = True
+                    break
+
             final = ""
-            if events:
+            if failure_stop:
+                # The turn ended because browser actions kept failing. Say what
+                # failed so the user hears something useful (hand-off item 1a),
+                # instead of silence or a generic error.
+                what = self.last_step or "the last step"
+                final = (f"I kept failing at {what}, so I stopped. "
+                         f"Say 'new session' to try something else.")
+                self.bus.publish("notice", text=final)
+            elif events:
                 last_event = events[-1]
                 if last_event.content and last_event.content.parts:
                     for part in last_event.content.parts:

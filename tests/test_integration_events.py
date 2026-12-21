@@ -345,22 +345,31 @@ async def _await_cancel(task):
 
 
 @pytest.mark.asyncio
-async def test_browser_goto_tool_failure_raises_and_publishes_failed_step(agent):
-    """browser_goto must re-raise when navigation fails and publish a failed step event.
+async def test_browser_goto_tool_failure_returns_failed_string_and_publishes_failed_step(agent):
+    """browser_goto must return a 'Failed: ...' result when navigation fails
+    and still publish a failed step event.
 
-    Guards against the tool swallowing the exception (widget would show a step
-    that never resolved) or omitting the failed marker.
+    It must NOT raise: Google ADK treats an exception raised inside a tool as
+    fatal for the node, which kills the whole turn (hand-off item 1a). The
+    failure is handed back to the model as the tool result so it can re-read
+    the page and retry. Guards against the tool swallowing the failure (widget
+    would show a step that never resolved), omitting the failed marker, or
+    letting the error escape to ADK.
     """
     events, task = await _collecting(agent)
 
     goto_tool = _get_tool(agent, "browser_goto")
     agent.browser.should_fail = True
 
-    with pytest.raises(Exception):
-        await goto_tool.func("http://fail.example")
+    result = await goto_tool.func("http://fail.example")
 
     await asyncio.sleep(0.1)  # let events propagate to the subscriber
     await _await_cancel(task)
+
+    # The failure is returned to the model as a result, not raised.
+    assert isinstance(result, str), f"goto must return a string result, got {type(result)}"
+    assert result.startswith("Failed:"), f"goto must return a Failed: result, got {result!r}"
+    assert "Connection refused" in result, f"error text must reach the model: {result!r}"
 
     step_events = [e for e in events if e.type == "step"]
     failed_steps = [e for e in step_events if e.data.get("failed") is True]
