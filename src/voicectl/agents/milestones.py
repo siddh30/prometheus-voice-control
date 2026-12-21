@@ -1,0 +1,161 @@
+"""The checklist card: the plan of a request as 2 to 5 goals a person would recognise, ticked off as they are reached.
+
+Why: the card used to show either the plan tool's mechanical steps ("Type 'q'", "Click 'Google Search'") or every
+browser action, scrolls and reads included. The user wants the plan, not the clicks, and wants it to update as each goal
+is done, without slowing the agent down.
+
+How: two small, separate model calls that run beside the agent and never block it.
+  * plan:  at the start of a request, the goals (one call, ~1 s; the card appears when it is ready).
+  * track: after browser actions, which goals are now done (at most one call in flight; newer steps simply wait for
+           the next call). The agent's own model calls run in parallel on the same server.
+At the end of the turn one last track call sees the final answer, then anything still open is marked skipped, so the
+card never shows work in progress for a request that has finished.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from collections.abc import Awaitable, Callable
+
+log = logging.getLogger("voicectl.milestones")
+
+PLAN_PROMPT = """Break this request to a browser assistant into the 2 to 5 goals a person would see as progress.
+Each goal: at most 6 words, starts with a verb, about WHAT gets done (for example "Open LinkedIn jobs", "Search VP AI
+roles in New York", "Pick the best matches", "Summarise them for you"). Never mention clicking, scrolling, reading,
+typing or element names. If the request is a single quick action, return just 1 goal.
+Request: {request}
+Answer with a JSON array of strings only."""
+
+TRACK_PROMPT = """A browser assistant is working on: {request}
+Goals:
+{goals}
+What it has done so far (oldest first):
+{steps}
+{final}Which goals are done? A goal is done when the steps or the final answer show it happened: visiting a page
+completes "open" / "review" / "check" goals for that page, a search URL or typed search completes "search" goals, and
+a final answer that lists, compares, matches or summarises results completes those goals.
+Answer with JSON only: {{"done": [goal numbers]}}"""
+
+Ask = Callable[[str, int], Awaitable[str]]          # (prompt, max_tokens) -> model text
+
+
+def _json(text: str):
+    m = re.search(r"(\[.*\]|\{.*\})", text, re.S)
+    return json.loads(m.group(1)) if m else None
+
+
+class Milestones:
+    MAX_STEPS = 12
+
+    def __init__(self, ask: Ask, publish: Callable[[list[dict], str], None]) -> None:
+        self.ask = ask
+        self.publish = publish
+        self.reset()
+
+    def reset(self) -> None:
+        self.request = ""
+        self.items: list[dict] = []
+        self.steps: list[str] = []
+        self._planning: asyncio.Task | None = None
+        self._tracking: asyncio.Task | None = None
+        self._dirty = False
+
+    # ---- the turn ----
+    def start(self, request: str) -> None:
+        """A new request: plan its goals in the background."""
+        self.reset()
+        self.request = request
+        self._planning = asyncio.create_task(self._plan())
+
+    def on_step(self, text: str, ok: bool) -> None:
+        """A browser action finished. Re-check the goals in the background (coalesced: one call at a time)."""
+        self.steps.append(f"{'done' if ok else 'FAILED'}: {text}")
+        del self.steps[:-self.MAX_STEPS]
+        if not self.items:
+            return
+        if self._tracking and not self._tracking.done():
+            self._dirty = True
+            return
+        self._tracking = asyncio.create_task(self._track_loop())
+
+    async def finish(self, final_answer: str) -> None:
+        """The turn ended: one last check with the answer, then nothing is left looking in progress."""
+        if self._planning and not self._planning.done():
+            try:
+                await asyncio.wait_for(self._planning, 4)
+            except Exception:
+                return
+        if not self.items:
+            return
+        if self._tracking and not self._tracking.done():
+            try:
+                await asyncio.wait_for(self._tracking, 4)
+            except Exception:
+                pass
+        if any(i["status"] != "done" for i in self.items):
+            try:
+                await asyncio.wait_for(self._track(final_answer), 6)
+            except Exception as e:
+                log.info("final checklist check skipped: %s", e)
+        for i in self.items:
+            if i["status"] != "done":
+                i["status"] = "skipped"
+        self._publish()
+
+    # ---- model calls ----
+    async def _plan(self) -> None:
+        try:
+            goals = _json(await self.ask(PLAN_PROMPT.format(request=self.request), 120))
+        except Exception as e:
+            log.info("checklist plan unavailable: %s", e)
+            return
+        goals = [str(g).strip().rstrip(".") for g in (goals or []) if str(g).strip()][:5]
+        if len(goals) < 2:                             # a single quick action needs no card
+            return
+        self.items = [{"text": g[:60], "status": "pending"} for g in goals]
+        self._advance()
+        self._publish()
+        if self.steps:                                 # actions already happened while we were planning
+            self._tracking = asyncio.create_task(self._track_loop())
+
+    async def _track_loop(self) -> None:
+        while True:
+            self._dirty = False
+            try:
+                await self._track()
+            except Exception as e:
+                log.info("checklist update skipped: %s", e)
+            if not self._dirty:
+                return
+
+    async def _track(self, final_answer: str = "") -> None:
+        goals = "\n".join(f"{n}. {i['text']}" for n, i in enumerate(self.items, 1))
+        final = f"Its final answer to the user:\n{final_answer[:1200]}\n" if final_answer else ""
+        out = _json(await self.ask(TRACK_PROMPT.format(request=self.request, goals=goals,
+                                                       steps="\n".join(self.steps) or "(nothing yet)", final=final), 40))
+        done = {int(n) for n in (out or {}).get("done", []) if str(n).isdigit()}
+        changed = False
+        for n, item in enumerate(self.items, 1):
+            if n in done and item["status"] != "done":
+                item["status"] = "done"
+                changed = True
+        if changed:
+            self._advance()
+            self._publish()
+
+    # ---- card ----
+    def _advance(self) -> None:
+        """Exactly one goal is in progress: the first one not done."""
+        current = next((i for i in self.items if i["status"] != "done"), None)
+        for i in self.items:
+            if i["status"] == "in_progress" and i is not current:
+                i["status"] = "pending"
+        if current is not None:
+            current["status"] = "in_progress"
+
+    def _publish(self) -> None:
+        if self.items:
+            self.publish([dict(i) for i in self.items], self.request)

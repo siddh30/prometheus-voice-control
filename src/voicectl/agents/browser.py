@@ -23,37 +23,72 @@ from voicectl.core.config import DATA_DIR, Config
 MAX_TEXT = 3500
 log = logging.getLogger("voicectl.browser")
 
+SELECTOR = "a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[contenteditable=true]"
+
 # Injected into the page. Numbers every visible interactive element (data-vc="N") and returns everything as JSON.
+# It also keeps a description of each numbered element in window.__vcReg, because script-heavy pages (LinkedIn, Bing,
+# recipe sites) redraw themselves after loading and drop the data-vc attributes: FIND_JS uses the description to find the
+# same element again instead of failing with "No such element".
 READ_JS = r"""
 (() => {
   document.querySelectorAll('[data-vc]').forEach(e => e.removeAttribute('data-vc'));
-  const sel = 'a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[contenteditable=true]';
-  const out = []; let n = 0;
+  const sel = '%s';
+  const out = []; const reg = {}; let n = 0;
   for (const el of document.querySelectorAll(sel)) {
     const r = el.getBoundingClientRect(), st = getComputedStyle(el);
     if (r.width < 4 || r.height < 4 || st.visibility === 'hidden' || st.display === 'none') continue;
     if (r.bottom < 0 || r.top > innerHeight * 3) continue;
     n++; el.setAttribute('data-vc', n);
     const label = (el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-    out.push({n, tag: el.tagName.toLowerCase(), type: el.type || '', label, href: el.tagName === 'A' ? el.href.slice(0, 90) : ''});
+    const href = el.tagName === 'A' ? el.href.slice(0, 90) : '';
+    out.push({n, tag: el.tagName.toLowerCase(), type: el.type || '', label, href});
+    reg[n] = {tag: el.tagName.toLowerCase(), label, href, name: el.getAttribute('name') || '', aria: el.getAttribute('aria-label') || ''};
     if (n >= 80) break;
   }
+  window.__vcReg = reg;
   return JSON.stringify({url: location.href, title: document.title,
                          text: (document.body ? document.body.innerText : '').slice(0, %d), elements: out});
 })()
-""" % MAX_TEXT
+""" % (SELECTOR, MAX_TEXT)
+
+# The element numbered N in the latest read: by its data-vc attribute, or, when the page redrew itself since, by the
+# description READ_JS kept (same tag and the same link target, or the same label / name / aria-label). Re-stamps it.
+FIND_JS = r"""((n) => {
+  let el = document.querySelector('[data-vc="' + n + '"]');
+  if (el) return el;
+  const f = (window.__vcReg || {})[n];
+  if (!f) return null;
+  const norm = s => (s || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  for (const c of document.querySelectorAll('%s')) {
+    if (c.tagName.toLowerCase() !== f.tag) continue;
+    const r = c.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    const same = f.href ? (c.tagName === 'A' && c.href.slice(0, 90) === f.href)
+      : (f.label && norm(c.innerText || c.value || c.placeholder || c.getAttribute('aria-label') || c.title) === f.label)
+        || (f.name && c.getAttribute('name') === f.name) || (f.aria && c.getAttribute('aria-label') === f.aria);
+    if (same) { c.setAttribute('data-vc', n); return c; }
+  }
+  return null;
+})""" % SELECTOR
+
+# Returned when an element can't be found even by its description: the page really changed (navigated or the element
+# is gone). The text is for the model.
+MISSING_HELP = "That element is no longer on the page (it changed since the last read). Use the element numbers from the page this tool just returned, or call browser_read."
+
+# A cheap fingerprint of the page, read a few times in a row: when it stops changing, the page has finished drawing.
+SETTLE_JS = "(() => document.querySelectorAll('a,button,input,[role=button]').length + ':' + (document.body ? document.body.innerText.length : 0))()"
 
 
 def click_js(index: int) -> str:
-    return """(() => { const el = document.querySelector('[data-vc="%d"]'); if (!el) return 'MISSING';
+    return """(() => { const el = %s(%d); if (!el) return 'MISSING';
       el.scrollIntoView({block: 'center'});
       if (el.tagName === 'A' && el.target === '_blank') el.target = '_self';   // never open extra tabs/windows
-      el.click(); return 'OK'; })()""" % index
+      el.click(); return 'OK'; })()""" % (FIND_JS, index)
 
 
 def type_js(index: int, text: str, submit: bool) -> str:
     return """(() => {
-      const el = document.querySelector('[data-vc="%d"]'); if (!el) return 'MISSING';
+      const el = %s(%d); if (!el) return 'MISSING';
       el.scrollIntoView({block: 'center'}); el.focus();
       const text = %s;
       if (el.isContentEditable) { document.execCommand('selectAll', false); document.execCommand('insertText', false, text); }
@@ -68,7 +103,7 @@ def type_js(index: int, text: str, submit: bool) -> str:
         el.dispatchEvent(key('keypress')); el.dispatchEvent(key('keyup'));
         if (!handled && el.form && el.form.requestSubmit) setTimeout(() => { try { el.form.requestSubmit(); } catch (e) {} }, 120);
       }
-      return 'OK'; })()""" % (index, json.dumps(text), "true" if submit else "false")
+      return 'OK'; })()""" % (FIND_JS, index, json.dumps(text), "true" if submit else "false")
 
 
 def scroll_js(direction: str, amount: float) -> str:
@@ -165,10 +200,32 @@ class PlaywrightBrowser:
             await page.wait_for_load_state("domcontentloaded", timeout=8000)
         except Exception:
             pass
+        await self._settle(page)
         raw = await page.evaluate(READ_JS)
         d = json.loads(raw)
         self.last_url, self.last_title = d["url"], d["title"]
         return format_page(raw)
+
+    @staticmethod
+    async def _settle(page, tries: int = 8) -> None:
+        """Wait (at most ~2 s) until the page stops redrawing, so the numbers we hand out stay valid."""
+        last = None
+        for _ in range(tries):
+            try:
+                now = await page.evaluate(SETTLE_JS)
+            except Exception:
+                return
+            if now == last:
+                return
+            last = now
+            await page.wait_for_timeout(250)
+
+    async def _find(self, page, index: int):
+        handle = await page.evaluate_handle(f"{FIND_JS}({int(index)})")
+        el = handle.as_element()
+        if el is None:
+            raise LookupError(MISSING_HELP)
+        return el
 
     async def goto(self, url: str) -> str:
         page = await self.page()
@@ -177,18 +234,14 @@ class PlaywrightBrowser:
 
     async def click(self, index: int) -> str:
         page = await self.page()
-        el = await page.query_selector(f'[data-vc="{index}"]')
-        if not el:
-            raise LookupError("No such element; call browser_read again.")
+        el = await self._find(page, index)
         await el.click(timeout=8000)
         await page.wait_for_timeout(800)
         return await self.read()
 
     async def type(self, index: int, text: str, submit: bool) -> str:
         page = await self.page()
-        el = await page.query_selector(f'[data-vc="{index}"]')
-        if not el:
-            raise LookupError("No such element; call browser_read again.")
+        el = await self._find(page, index)
         await el.fill(text)
         if submit:
             await el.press("Enter")

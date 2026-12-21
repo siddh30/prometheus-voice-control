@@ -375,7 +375,7 @@ async def test_browser_goto_tool_failure_returns_failed_string_and_publishes_fai
     failed_steps = [e for e in step_events if e.data.get("failed") is True]
     assert len(failed_steps) == 1, \
         f"Expected exactly 1 failed step event, got {[e.data for e in step_events]}"
-    assert failed_steps[0].data.get("text") == "goto: http://fail.example"
+    assert failed_steps[0].data.get("text") == "Go to fail.example"          # plain words on the "now doing" line
     assert failed_steps[0].data.get("done") is False
 
 
@@ -400,7 +400,7 @@ async def test_browser_goto_tool_success_publishes_step_start_then_done(agent):
 
     step_events = [
         e for e in events
-        if e.type == "step" and e.data.get("text") == "goto: http://ok.example"
+        if e.type == "step" and e.data.get("text") == "Go to ok.example"
     ]
     assert [e.data.get("done") for e in step_events] == [False, True], \
         f"Expected step start (done=False) then step done (done=True), got {[e.data for e in step_events]}"

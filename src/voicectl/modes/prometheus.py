@@ -72,6 +72,16 @@ def note_for(answer: str) -> bool:
     return detail_lines >= 3 or len(answer) > 700
 
 
+def tidy_answer(answer: str) -> str:
+    """Qwen sometimes glues a heading or list onto the previous sentence ("...relevant ones.## Best roles"). Put it on
+    its own line so it is formatted, and so the voice stops there."""
+    answer = re.sub(r"(?<=[^\n#])[ \t]*(?<!#)(#{1,6} )", r"\n\n\1", answer)
+    return re.sub(r"(?<=[.!?:])[ \t]*(- \*\*|- \[|\d{1,2}\. \*\*)", r"\n\1", answer)
+
+
+FILLER = re.compile(r"^(let me|i'll|i will|i am going to|i'm going to|now i|perfect|great|sure|okay|ok)\b", re.I)
+
+
 def spoken_summary(answer: str) -> str:
     """The opening of the answer, up to the first list / heading line (what the voice said), trimmed to 2 sentences."""
     head = []
@@ -80,7 +90,7 @@ def spoken_summary(answer: str) -> str:
             break
         head.append(line)
     text = re.sub(r"[*_`#]+", "", " ".join(head)).strip()
-    parts = re.split(r"(?<=[.!?])\s+", text)
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", text) if p and not FILLER.match(p)]   # no "Let me..." in a summary
     return " ".join(parts[:2]).strip()
 
 
@@ -523,7 +533,7 @@ class PrometheusMode(ConversationMode):
                 elif isinstance(ev, TextEnd):
                     voice.end(ev.id)
                 elif isinstance(ev, Finished):
-                    final = ev.text
+                    final = tidy_answer(ev.text)
             note = bool(final) and note_for(final) and not getattr(runner, "note_published", False)
             await voice.drain(note=note and voice.details)
         except asyncio.CancelledError:                 # talked over, key pressed, or conversation ended

@@ -28,7 +28,7 @@ def test_what_becomes_a_note():
     assert not note_for("Your LinkedIn profile is open.")
     assert not note_for("Two options:\n- A\n- B")                     # a short list is still a spoken reply
     assert note_for("word " * 200)                                    # long prose
-    assert spoken_summary(JOBS) == "Perfect! I found 13 roles that fit your profile."
+    assert spoken_summary(JOBS) == "I found 13 roles that fit your profile. Here are the best."    # no "Perfect!"
     assert validate_event("note", {"title": "Roles", "markdown": JOBS}) is None
 
 
@@ -106,7 +106,7 @@ async def test_a_list_answer_is_sent_as_a_note_and_the_card_keeps_the_summary():
     notes = [d for t, d in seen if t == "note"]
     assert len(notes) == 1
     assert notes[0]["markdown"] == JOBS and notes[0]["title"].startswith("Find relevant roles")
-    assert [d for t, d in seen if t == "result"][-1]["text"] == "Perfect! I found 13 roles that fit your profile. Details are on the note."
+    assert [d for t, d in seen if t == "result"][-1]["text"] == "I found 13 roles that fit your profile. Here are the best. Details are on the note."
 
 
 @pytest.mark.asyncio
@@ -114,3 +114,11 @@ async def test_a_short_answer_is_not_a_note():
     seen = await run_turn("Your LinkedIn profile is open.")
     assert not [d for t, d in seen if t == "note"]
     assert [d for t, d in seen if t == "result"][-1]["text"] == "Your LinkedIn profile is open."
+
+
+def test_a_heading_glued_to_a_sentence_is_split_off():
+    from voicectl.modes.prometheus import tidy_answer
+    glued = "I found 5 roles. Let me get details.## Best roles\n- [A](u) x\n- [B](u) y\n- [C](u) z"
+    t = tidy_answer(glued)
+    assert "details.\n\n## Best roles" in t
+    assert spoken_summary(t) == "I found 5 roles."

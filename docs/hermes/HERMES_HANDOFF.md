@@ -59,7 +59,7 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
   4. Tests: a tool whose backend raises returns a "Failed: ..." string and the turn continues; the step is marked failed.
 - Related: when the turn does end on an error, the user hears nothing useful. Make the spoken/final text say what failed.
 
-### 1b. Clicks fail on most real sites: element numbers vanish after the page re-renders (blocker, Air, release v3)
+### 1b. Clicks fail on most real sites: element numbers vanish after the page re-renders (FIXED by Claude, see 1g)
 - **Symptom:** "open google.com and give me the recipe for a pizza" (daemon.log 20:00:56 to 20:01:51). The turn no longer
   dies (1a works), but 4 of 5 clicks failed with `No such element; call browser_read again.`, including clicks made
   right after a fresh read. The agent wandered across Bing, Simply Recipes, Taste of Home and Allrecipes for 57 s.
@@ -162,6 +162,29 @@ never a second one.
    results are in Seattle."). This one would have caught the location filter.
 5. Tests: `finish` publishes one `note` event with the expected Markdown; the final text is the summary; a task with a
    failed step it gave up on lists it under "Not done".
+
+### 1g. Done by Claude on 2026-12-20 (do not redo; review welcome). Works on any site, nothing site-specific in code
+- **1b fixed (`agents/browser.py`, `agents/chrome.py`):** `READ_JS` keeps a description of each numbered element in
+  `window.__vcReg`; `FIND_JS` (used by `click_js`, `type_js` and Playwright's `_find`) finds the same element again by
+  tag + link target or label/name/aria-label when the page redrew itself and dropped `data-vc`. Both backends wait until
+  the page stops changing (`SETTLE_JS`, at most ~2 s) before reading. Missing elements now say so in words the model
+  can act on (`MISSING_HELP`).
+- **The Qwen agent finally gets real instructions:** `_create_agent` used a fixed 4-line string ("ALWAYS use the plan
+  tool") and never read `prompts/`. It now uses `prompts/qwen_agent_prompt.txt` via `_qwen_instruction()` (a callable,
+  so ADK does not treat braces as state placeholders), plus the user's remembered facts. It covers: act only by
+  numbers from the latest result, open links via browser_goto, prefer direct URLs, never repeat a failed action, stop at
+  sign-in/robot checks, stay on the named site, and the answer format (outcome first, one linked item per result, "## Not done").
+- **The plan tool is no longer offered** (config `agent.adk.plan_tool: true` brings it back). Its rigid up-front steps
+  ("Type into 'q'") caused most plan failures and the mechanical checklist.
+- **Checklist = goals, not clicks (`agents/milestones.py`):** a small background call plans 2-5 goals; after each action
+  another background call (one in flight, coalesced) ticks them off; at the end a last check sees the answer and the rest
+  is marked skipped. Never blocks the agent (tested). The "now doing" line shows real actions in plain words; reads and
+  scrolls are hidden unless they fail.
+- `modes/prometheus.py`: `tidy_answer()` splits headings/lists glued to a sentence; `spoken_summary()` drops "Let me...".
+- Verified live in the user's Chrome with Qwen: LinkedIn jobs (49 s, links, no click failures), a pizza recipe across 3
+  sites (74 s, "Jump to recipe" clicks that always failed now work), GitHub repos (10 s). Checklist ticked live in all.
+- **Still yours:** 1f's `finish` tool (structured note), and answer quality (the GitHub run missed Django/FastAPI because
+  of the search it chose).
 
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.

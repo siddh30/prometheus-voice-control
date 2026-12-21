@@ -168,16 +168,16 @@ async def test_checklist_events_emitted_from_plan(config, bus, memory, browser):
 
 
 @pytest.mark.asyncio
-async def test_agent_instruction_mentions_planning(config, bus, memory, browser):
-    """Test that the agent instruction tells it to plan first."""
+async def test_agent_instruction_teaches_browsing_and_the_answer_format(config, bus, memory, browser):
+    """The Qwen agent gets prompts/qwen_agent_prompt.txt (it used to get a fixed 4-line "always use the plan tool"
+    string), and the rigid plan tool is not offered unless agent.adk.plan_tool is set."""
     agent = PrometheusBrowserAgent(config, bus, memory, browser)
-    
-    # Create the agent
     adk_agent = await agent._create_agent()
-    
-    # Check instruction mentions planning
-    assert 'plan' in adk_agent.instruction.lower()
-    assert 'execute' in adk_agent.instruction.lower()
+    text = adk_agent.instruction(None)
+    assert "most recent tool result" in text and "browser_goto with its address" in text
+    assert "Never open with" in text and "## Not done" in text
+    assert "linkedin.com/jobs/search" in text
+    assert "plan" not in [t.func.__name__ for t in adk_agent.tools]
 
 
 @pytest.mark.asyncio

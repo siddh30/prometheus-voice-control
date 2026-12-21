@@ -43,6 +43,7 @@ log = logging.getLogger("voicectl.agents.google_adk")
 # voicectl.agents.runner's classes. Separate copies here (same names, different classes) made the mode ignore every
 # word Qwen said, so every answer showed and spoke as empty.
 from voicectl.agents.runner import Finished, TextDelta, TextEnd, TextStart  # noqa: E402
+from voicectl.agents.milestones import Milestones  # noqa: E402
 
 
 RISKY_WORDS = re.compile(
@@ -99,6 +100,7 @@ class PrometheusBrowserAgent:
         self._in_plan = False
         self._card_task = ""
         self._last_failure: tuple[str, str] | None = None
+        self.milestones = Milestones(self._ask_small, self._publish_milestones)
         self.played_media = False
         self._block_ids = 0
         self.risk = JevRisk(config.get("agent.risk.threshold", 0.6)) if JevRisk.available() and config.get("agent.risk.enabled", True) else None
@@ -223,27 +225,22 @@ class PrometheusBrowserAgent:
                          summary=self.plan_summary or (f"Working on: {self._card_task or self.task}" if (self._card_task or self.task) else ""))
 
     def _step(self, step_text: str, status: str) -> None:
-        """Publish a direct tool step (in_progress | done | failed) and mirror it on the checklist card.
+        """Publish a browser action (in_progress | done | failed) for the widget's "now doing" line, and let the
+        checklist tracker know.
 
-        The card used to come only from the plan tool, so once a plan stopped and the model went on with the
-        browser tools directly, the card froze on the dead plan (hand-off item 1e). Steps run inside a plan are
-        tracked by the plan's own status callback, so they are left alone here."""
-        if status == "in_progress":
-            self.bus.publish("step", text=step_text, done=False)
-        elif status == "done":
-            self.bus.publish("step", text=step_text, done=True)
-        else:
-            self.bus.publish("step", text=step_text, done=False, failed=True)
+        The checklist card shows the plan's goals (agents/milestones.py), never individual actions. The "now doing"
+        line shows real actions in plain words ("Go to linkedin.com", "Click Jobs"); reads, scrolls and screenshots
+        are housekeeping and are not shown, unless they fail."""
         label = self._card_label(step_text)
-        if self._in_plan or not label:
-            return
-        last = self.checklist[-1] if self.checklist else None
-        if status != "in_progress" and last and last["text"] == label and last["status"] == "in_progress":
-            last["status"] = status
-        else:
-            self.checklist.append({"text": label, "status": status})
-            del self.checklist[:-self.MAX_CARD_ITEMS]
-        self._publish_checklist()
+        if status == "failed":
+            self.bus.publish("step", text=label or step_text, done=False, failed=True)
+        elif label and not step_text.startswith("scroll"):
+            self.bus.publish("step", text=label, done=status == "done")
+        if status != "in_progress" and not self._in_plan:
+            # The tracker needs the detail ("goto: https://www.linkedin.com/jobs/search/?keywords=VP+AI&location=New+York",
+            # the page it landed on), not just "Go to linkedin.com", to tell which goal a step finished.
+            page = f" -> now on: {self.browser.last_title[:80]}" if status == "done" and getattr(self.browser, "last_title", "") else ""
+            self.milestones.on_step(f"{step_text[:160]}{page}", status == "done")
 
     def _close_plan(self) -> None:
         """A plan stopped early: its unfinished items are skipped, not left looking like work in progress."""
@@ -511,16 +508,13 @@ class PrometheusBrowserAgent:
             name="prometheus_browser_agent",
             model=llm_model,
             description="Browser automation agent using local Qwen model",
-            instruction=(
-                "You are a browser automation agent. You help users complete tasks "
-                "by navigating websites, clicking elements, typing text, and extracting "
-                "information. "
-                "\n\nFor multi-step tasks, ALWAYS use the 'plan' tool first to create and execute a step-by-step plan. "
-                "The plan tool will generate the steps, show a checklist, and execute them in order. "
-                "Only use individual browser tools (browser_goto, browser_click, etc.) for single quick actions. "
-                "Always be precise and confirm actions before executing them."
-            ),
-            tools=tools,
+            # A callable, so it is rebuilt each turn (fresh facts) and ADK does not treat {braces} in it as
+            # session-state placeholders. It used to be a fixed 4-line string that never reached prompts/.
+            instruction=lambda _ctx: self._qwen_instruction(),
+            # The plan tool writes a rigid step list before seeing any page ("Type into 'q'", "Click 'Google
+            # Search'") and its steps failed on real sites; the model browses step by step instead. Opt back in
+            # with agent.adk.plan_tool: true.
+            tools=[t for t in tools if t.func.__name__ != "plan" or self.config.get("agent.adk.plan_tool", False)],
         )
 
         return agent
@@ -667,6 +661,31 @@ Only return the JSON, no explanation."""
         self.bus.publish("checklist",
                          items=[dict(item) for item in items],
                          summary=self.plan_summary)
+
+    async def _ask_small(self, prompt: str, max_tokens: int) -> str:
+        """One short call to the same local model, for the checklist (runs beside the agent's own calls)."""
+        import litellm
+        api_base, api_key = self._llm_endpoint()
+        r = await litellm.acompletion(
+            model=f"openai/{self.config.get('agent.adk.model', 'Qwen4-35B-A3B')}",
+            messages=[{"role": "user", "content": prompt}], api_base=api_base, api_key=api_key,
+            temperature=0, max_tokens=max_tokens, reasoning_effort="none", timeout=20)
+        return r.choices[0].message.content or ""
+
+    def _publish_milestones(self, items: list[dict], request: str) -> None:
+        self.checklist = items
+        self.bus.publish("checklist", items=items, summary=f"Working on: {request}")
+
+    def _qwen_instruction(self) -> str:
+        """The Qwen agent's instructions: how to browse with these tools, site tips, the answer format, and what we
+        know about the user."""
+        base = (ROOT / "prompts" / "qwen_agent_prompt.txt").read_text()
+        try:
+            facts = "\n".join(f"- {k}: {v}" for k, v in self.memory.facts().items())
+        except Exception:
+            facts = ""
+        about = f"\n\nWhat you know about the user\n{facts}" if facts else ""
+        return base + about
 
     def _system_prompt(self) -> str:
         base = (ROOT / "prompts" / "agent_prompt.txt").read_text()
@@ -822,6 +841,8 @@ Only return the JSON, no explanation."""
             self.checklist = []
             self.plan_summary = ""
             self._card_task = text
+            if complexity in ("single", "multi", "extended"):   # set by the voice mode for every real request
+                self.milestones.start(text)            # the goals, planned in the background
         self._in_plan = False
         self._last_failure = None
         
@@ -938,6 +959,7 @@ Only return the JSON, no explanation."""
             # Return to idle state after result
             self.bus.publish("state", state="idle", mode=self.mode_name)
 
+            asyncio.create_task(self.milestones.finish(final))     # last tick-off, without delaying the answer
             yield Finished(final)
 
         except Exception as e:

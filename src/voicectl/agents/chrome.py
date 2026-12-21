@@ -15,7 +15,7 @@ import json
 
 from voicectl import platform
 
-from voicectl.agents.browser import READ_JS, click_js, format_page, media_js, press_js, scroll_js, type_js
+from voicectl.agents.browser import MISSING_HELP, READ_JS, SETTLE_JS, click_js, format_page, media_js, press_js, scroll_js, type_js
 
 JS_OFF_HELP = ("SETUP NEEDED: Chrome isn't allowing remote control yet (its 'Allow JavaScript from Apple Events' setting is off). "
                "Tell the user in one plain sentence, ask if you may switch it on for them, and if they agree call chrome_setup. "
@@ -187,6 +187,18 @@ class ChromeBrowser:
                 break
             await asyncio.sleep(0.25)
         await asyncio.sleep(extra)
+        # Loaded is not drawn: LinkedIn, Bing and recipe sites keep rendering after "loading" ends, and a read taken
+        # then numbers elements that are about to be replaced. Wait (at most ~2 s) until the page stops changing.
+        last = None
+        for _ in range(8):
+            try:
+                now = await self._osa(RUN_JS, tid, SETTLE_JS)
+            except ChromeError:
+                return
+            if now == last:
+                return
+            last = now
+            await asyncio.sleep(0.25)
 
     async def enable_apple_events(self) -> str:
         """Try to switch on Chrome's 'Allow JavaScript from Apple Events'. Chrome 154 ignores programmatic clicks on this
@@ -223,13 +235,13 @@ class ChromeBrowser:
 
     async def click(self, index: int) -> str:
         if await self._js(click_js(index)) == "MISSING":
-            raise LookupError("No such element; call browser_read again.")
+            raise LookupError(MISSING_HELP)
         await self._settle(0.8)
         return await self.read()
 
     async def type(self, index: int, text: str, submit: bool) -> str:
         if await self._js(type_js(index, text, submit)) == "MISSING":
-            raise LookupError("No such element; call browser_read again.")
+            raise LookupError(MISSING_HELP)
         await self._settle(1.0 if submit else 0.3)
         return await self.read()
 
@@ -241,7 +253,7 @@ class ChromeBrowser:
     async def scroll(self, direction: str, amount: float) -> str:
         if await self._js(scroll_js(direction, amount)) == "BAD_DIRECTION":
             raise ValueError("direction must be down, up, top or bottom")
-        await asyncio.sleep(0.5)
+        await self._settle(0.3)
         return await self.read()
 
     async def back(self) -> str:

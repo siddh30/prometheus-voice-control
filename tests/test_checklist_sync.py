@@ -1,4 +1,4 @@
-"""The checklist card follows what the browser is actually doing (hand-off items 1c, 1d, 1e).
+"""The checklist card and the "now doing" line follow what the browser is actually doing (hand-off items 1c-1e).
 
 Before: the card came only from the plan tool. When a plan stopped early, the model carried on with the browser tools
 directly and the card stayed frozen on the dead plan, with "pending" steps that would never run. These tests drive the
@@ -7,6 +7,8 @@ real tools with a fake browser and assert on the published checklist snapshots: 
 
 from __future__ import annotations
 
+import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -21,34 +23,6 @@ def cards(events):
 
 def last_card(events):
     return cards(events)[-1]
-
-
-@pytest.mark.asyncio
-async def test_direct_steps_appear_on_the_card_and_update_live(tmp_path):
-    agent, events = make_agent(tmp_path, FakeBrowser())
-    agent.task = "pizza recipe"
-    await tool(agent, "browser_goto")("https://www.simplyrecipes.com/recipes/homemade_pizza/")
-    # Live: the step is shown in progress first, then marked done in place (not added twice).
-    shown = cards(events)
-    assert shown[0] == [{"text": "Go to simplyrecipes.com", "status": "in_progress"}]
-    assert shown[-1] == [{"text": "Go to simplyrecipes.com", "status": "done"}]
-    await tool(agent, "browser_scroll")("down")
-    await tool(agent, "browser_read")()                       # housekeeping: not on the card
-    assert last_card(events) == [{"text": "Go to simplyrecipes.com", "status": "done"},
-                                 {"text": "Scroll down", "status": "done"}]
-    summary = [d["summary"] for t, d in events if t == "checklist"][-1]
-    assert summary == "Working on: pizza recipe"
-
-
-@pytest.mark.asyncio
-async def test_a_failed_step_shows_failed_on_the_card(tmp_path):
-    agent, events = make_agent(tmp_path, FakeBrowser(raise_on={"click"}))
-    agent._check_approval = _yes
-    out = await tool(agent, "browser_click")(17, "Jump to recipe")
-    assert out.startswith("Failed:")
-    assert last_card(events) == [{"text": "Click Jump to recipe", "status": "failed"}]
-    await tool(agent, "browser_click")(3, "Click on the JUMP TO RECIPE button")    # Qwen often starts with "Click"
-    assert last_card(events)[-1]["text"] == "Click JUMP TO RECIPE button"
 
 
 @pytest.mark.asyncio
@@ -87,17 +61,7 @@ async def test_a_stopped_plan_is_skipped_and_the_card_keeps_following_the_browse
     assert not any(t == "state" and d.get("state") == "idle" for t, d in events)  # no idle mid-turn (1d)
 
     await tool(agent, "browser_goto")("https://www.bing.com/search?q=pizza+recipe")
-    card = last_card(events)
-    assert card[-1] == {"text": "Go to bing.com", "status": "done"}
-    assert all(i["status"] != "pending" for i in card)
-
-
-@pytest.mark.asyncio
-async def test_card_is_capped(tmp_path):
-    agent, events = make_agent(tmp_path, FakeBrowser())
-    for i in range(20):
-        await tool(agent, "browser_scroll")("down" if i % 2 else "up")
-    assert len(last_card(events)) == agent.MAX_CARD_ITEMS
+    assert last_card(events) == after_plan                                    # actions never add card items
 
 
 async def _yes(*a, **k):
@@ -132,32 +96,6 @@ async def test_empty_last_message_falls_back_to_the_last_thing_said(tmp_path):
     async for ev in agent.stream_turn("pizza recipe", publish_result=False):
         final = getattr(ev, "text", final)
     assert final == said
-
-
-@pytest.mark.asyncio
-async def test_a_short_follow_up_keeps_the_card_and_its_title(tmp_path):
-    agent, events = make_agent(tmp_path, FakeBrowser())
-
-    class Runner:
-        def __init__(self, steps): self.steps = steps
-        async def run_async(self, **kw):
-            for name, arg in self.steps:
-                await tool(agent, name)(arg)
-            yield _event("ok")
-
-    async def turn(text, steps):
-        async def ensure(): return Runner(steps), "s1"
-        agent._ensure_session = ensure
-        async for _ in agent.stream_turn(text, publish_result=False):
-            pass
-
-    await turn("Can you get me pizza from google?", [("browser_goto", "https://www.google.com")])
-    await turn("yes", [("browser_scroll", "down")])
-    summaries = [d["summary"] for t, d in events if t == "checklist"]
-    assert summaries[-1] == "Working on: Can you get me pizza from google?"
-    assert [i["text"] for i in last_card(events)] == ["Go to google.com", "Scroll down"]
-    await turn("Now find me a pasta recipe instead", [("browser_goto", "https://www.bing.com")])
-    assert [i["text"] for i in last_card(events)] == ["Go to bing.com"]                    # a new request: fresh card
 
 
 @pytest.mark.asyncio
@@ -208,3 +146,129 @@ async def test_chrome_setup_failure_gives_the_model_the_users_steps(tmp_path):
     out = await tool(agent, "browser_goto")("https://www.linkedin.com")
     assert out.startswith("Failed:") and "View, then Developer" in out
     assert "chrome_setup" not in out
+
+
+# ---- the "now doing" line: real actions in plain words, no housekeeping ----
+
+@pytest.mark.asyncio
+async def test_step_line_shows_actions_in_plain_words_and_hides_scrolls_and_reads(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    agent._check_approval = _yes
+    await tool(agent, "browser_goto")("https://www.linkedin.com/jobs/")
+    await tool(agent, "browser_scroll")("down")
+    await tool(agent, "browser_read")()
+    await tool(agent, "browser_click")(7, "Click on the Easy Apply filter")
+    steps = [d["text"] for t, d in events if t == "step"]
+    assert steps == ["Go to linkedin.com", "Go to linkedin.com", "Click Easy Apply filter", "Click Easy Apply filter"]
+    assert not cards(events)                                                   # actions never become card items
+
+
+@pytest.mark.asyncio
+async def test_a_failed_action_shows_failed_on_the_step_line(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser(raise_on={"click"}))
+    agent._check_approval = _yes
+    out = await tool(agent, "browser_click")(17, "Jump to recipe")
+    assert out.startswith("Failed:")
+    assert [d for t, d in events if t == "step"][-1] == {"text": "Click Jump to recipe", "done": False, "failed": True}
+
+
+# ---- the checklist card: the plan's goals, ticked off in the background ----
+
+class FakeModel:
+    """Answers the checklist's plan and track calls; records them."""
+
+    def __init__(self, goals, done_after):
+        self.goals, self.done_after, self.calls = goals, done_after, []
+
+    async def __call__(self, prompt, max_tokens):
+        self.calls.append(prompt)
+        if "Break this request" in prompt:
+            return json.dumps(self.goals)
+        steps = prompt.split("What it has done so far (oldest first):")[1]
+        done = [n for n, needle in self.done_after.items() if needle in steps or needle in prompt.split("Its final answer")[-1:][0] and "Its final answer" in prompt]
+        return json.dumps({"done": done})
+
+
+async def settle():
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_goals_are_planned_in_the_background_and_ticked_off_as_actions_finish(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    agent._check_approval = _yes                                               # typing with submit asks for approval
+    model = FakeModel(["Open LinkedIn jobs", "Search VP AI roles", "Summarise the best matches"],
+                      {1: "goto: https://www.linkedin.com/jobs/", 2: "type: VP AI", 3: "Here are 5 roles"})
+    agent.milestones.ask = model
+    agent.milestones.start("Find VP AI roles on LinkedIn")
+    await settle()
+    assert last_card(events) == [{"text": "Open LinkedIn jobs", "status": "in_progress"},
+                                 {"text": "Search VP AI roles", "status": "pending"},
+                                 {"text": "Summarise the best matches", "status": "pending"}]
+    await tool(agent, "browser_goto")("https://www.linkedin.com/jobs/")
+    await settle()
+    assert [i["status"] for i in last_card(events)] == ["done", "in_progress", "pending"]
+    await tool(agent, "browser_scroll")("down")                                # no goal for a scroll: nothing changes
+    await settle()
+    assert [i["status"] for i in last_card(events)] == ["done", "in_progress", "pending"]
+    await tool(agent, "browser_type")(3, "VP AI", True)
+    await settle()
+    assert [i["status"] for i in last_card(events)] == ["done", "done", "in_progress"]
+    await agent.milestones.finish("Here are 5 roles for you.")
+    assert [i["status"] for i in last_card(events)] == ["done", "done", "done"]
+    summary = [d["summary"] for t, d in events if t == "checklist"][-1]
+    assert summary == "Working on: Find VP AI roles on LinkedIn"
+
+
+@pytest.mark.asyncio
+async def test_unfinished_goals_are_skipped_when_the_turn_ends(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    agent.milestones.ask = FakeModel(["Open LinkedIn jobs", "Set location to New York"], {1: "goto: https://www.linkedin.com/jobs/"})
+    agent.milestones.start("Find roles in New York")
+    await settle()
+    await tool(agent, "browser_goto")("https://www.linkedin.com/jobs/")
+    await settle()
+    await agent.milestones.finish("I found roles, but couldn't set the location.")
+    assert [i["status"] for i in last_card(events)] == ["done", "skipped"]
+
+
+@pytest.mark.asyncio
+async def test_a_quick_action_gets_no_card_and_a_broken_model_never_breaks_the_turn(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    agent.milestones.ask = FakeModel(["Open your LinkedIn profile"], {})
+    agent.milestones.start("open my linkedin profile")
+    await settle()
+    assert not cards(events)
+
+    async def down(prompt, max_tokens):
+        raise RuntimeError("model server unreachable")
+
+    agent.milestones.ask = down
+    agent.milestones.start("Find VP AI roles on LinkedIn")
+    await settle()
+    await tool(agent, "browser_goto")("https://www.linkedin.com/jobs/")
+    await agent.milestones.finish("Done.")
+    assert not cards(events)
+
+
+@pytest.mark.asyncio
+async def test_tracking_never_blocks_the_agent(tmp_path):
+    """A slow checklist model must not slow the browser tools: on_step only schedules work."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    gate = asyncio.Event()
+
+    async def slow(prompt, max_tokens):
+        if "Break this request" in prompt:
+            return json.dumps(["Open LinkedIn jobs", "Search roles"])
+        await gate.wait()
+        return json.dumps({"done": [1]})
+
+    agent.milestones.ask = slow
+    agent.milestones.start("Find roles")
+    await settle()
+    for _ in range(5):                                                         # all return at once although tracking hangs
+        await asyncio.wait_for(tool(agent, "browser_goto")("https://www.linkedin.com/jobs/"), 1)
+    gate.set()
+    await settle()
+    assert [i["status"] for i in last_card(events)] == ["done", "in_progress"]
