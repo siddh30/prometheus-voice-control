@@ -92,6 +92,16 @@ func renderSnapshots(to dir: String) {
     }
         $0.rating = "down"; $0.rateOpen = true
     }
+    shot("31_your_turn") {                                         // the agent asked something: waiting for you, no thumbs
+        $0.phase = .done; $0.mode = "prometheus"
+        $0.transcript = "Can you give me all the relevant jobs from my profile on LinkedIn?"
+        $0.result = "Before I search: do you have any dream companies, and what are you aiming for next in your career? If you'd like, add your resume with the paperclip in the widget so I can match against it. Or say \"go ahead\" and I'll use your LinkedIn profile."
+    }
+    shot("33_typed_green") { $0.phase = .done; $0.mode = "dictate"; $0.transcript = "Send the deck to the team by Friday." }
+    shot("34_thinking_yellow") { $0.phase = .thinking; $0.mode = "prometheus"; $0.transcript = "Find jobs for me" }
+    shot("35_listening_f10") { $0.phase = .listening; $0.mode = "prometheus" }
+    shot("36_done_green") { $0.phase = .done; $0.mode = "prometheus"; $0.transcript = "Open my LinkedIn profile"; $0.result = "Your LinkedIn profile is open." }
+    shot("32_working_paperclip") { $0.phase = .acting; $0.mode = "prometheus"; $0.transcript = "Find jobs for me" }
     shot("11_music") { $0.phase = .music; $0.mode = "prometheus"; $0.musicTitle = "Queen – Bohemian Rhapsody (Official Video Remastered)" }
     shot("13_long_speaking") { $0.phase = .thinking; $0.mode = "prometheus"; $0.speaking = true
         $0.transcript = String(repeating: "Here is a long answer that keeps going so the caption has to grow and then scroll to follow the newest words. ", count: 2) }

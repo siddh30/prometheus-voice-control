@@ -94,6 +94,7 @@ final class OverlayModel: ObservableObject {
         if jobActive && (phase == .listening || phase == .transcribing) { return "WORKING" }   // never "thinking" while talking
         if phase == .idle { return isActive ? "IDLE" : "PROMETHEUS" }   // resting pill carries the name; once the card is open the tag already says it
         guard phase == .done else { return phase.label }
+        if awaitingReply { return "YOUR TURN" }      // Prometheus asked you something: it's waiting, not ended
         switch mode {
         case "dictate": return "TYPED"
         case "agent": return "RESULT"
@@ -103,7 +104,27 @@ final class OverlayModel: ObservableObject {
     }
 
     /// A finished run you can rate: something was asked, something came back, and nothing is still going on.
+    /// The agent's answer is a question to you ("Any dream companies?"): the run is waiting for your reply.
+    var awaitingReply: Bool {
+        conversational && (phase == .done || phase == .idle) && !speaking && OverlayModel.asksSomething(result)
+    }
+
+    /// A question in the last three sentences ("…your career? … Or say 'go ahead'.") means it's your turn.
+    static func asksSomething(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.contains("?") else { return false }
+        var sentences: [String] = []
+        var cur = ""
+        for ch in t {
+            cur.append(ch)
+            if ".?!".contains(ch) { sentences.append(cur.trimmingCharacters(in: .whitespaces)); cur = "" }
+        }
+        if !cur.trimmingCharacters(in: .whitespaces).isEmpty { sentences.append(cur) }
+        return sentences.suffix(3).contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") }
+    }
+
     var canRate: Bool {
+        guard !awaitingReply else { return false }    // nothing to rate yet: it asked you something
         guard mode == "agent" || conversational, !transcript.isEmpty, approval == nil, !speaking, !jobActive,
               phase == .idle || phase == .done else { return false }
         return !result.isEmpty || !checklist.isEmpty || !steps.isEmpty
@@ -150,28 +171,19 @@ final class OverlayModel: ObservableObject {
     /// Chip text: what the assistant decided to do with your request, else the mode.
     var tag: String { (route.map { $0 == "chat" ? "CHAT" : $0.uppercased() } ?? mode ?? "").uppercased() }
 
+    /// One colour per state, the same in every mode:
+    /// red = recording your dictation (F9) · turquoise = listening to you in agent mode (Ctrl+F10), or waiting for your reply
+    /// yellow = transcribing / thinking · purple = working through a checklist in the browser or on the Mac
+    /// green = done (typed, answered).
     var palette: Palette {
         if let f = flash { return f }
         switch phase {
         case .idle: return .idle
-        case .listening where jobActive: return .agent
-        case .listening:
-            switch mode {
-            case "agent": return .agent
-            case "action": return .action
-            case "assistant", "conversation", "prometheus": return .convo
-            default: return .listening
-            }
-        case .transcribing: return .transcribing
-        case .handling, .thinking, .acting, .awaiting_approval:
-            if mode == "prometheus" { return phase == .acting || !checklist.isEmpty ? .agent : .convo }   // violet while doing, teal while talking
-            switch route ?? mode {
-            case "action": return .action
-            case "chat", "assistant", "conversation": return .convo
-            default: return .agent
-            }
+        case .listening: return mode == "dictate" ? .listening : .convo
+        case .transcribing, .handling, .thinking: return .transcribing
+        case .acting, .awaiting_approval: return .agent
         case .typing: return .done
-        case .done: return .result
+        case .done: return awaitingReply ? .convo : .done
         case .music: return .convo
         case .error: return .error
         }

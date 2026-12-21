@@ -63,18 +63,8 @@ struct OverlayView: View {
             }
 
             if model.usesMic { VoiceHint(model: model) }
-
-            // Agent mode: a file can be added at any point, also while it listens or works (the bar's paperclip is
-            // hidden then, the row is full). The agent sees it from its next step on.
-            if model.mode == "prometheus" && model.busy {
-                Label("Add a file", systemImage: "paperclip")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-                    .contentShape(Capsule())
-                    .onTapGesture { model.pickDocuments?() }
-                    .help("Add a document now (resume, notes, any file). You can also drag files onto this card.")
+            if model.awaitingReply {
+                Text("Answer with Ctrl+F10, or type").font(.system(size: 10, design: .rounded)).foregroundStyle(.white.opacity(0.45))
             }
 
             if model.phase == .music && !model.musicTitle.isEmpty {
@@ -107,6 +97,11 @@ struct OverlayView: View {
                 .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(red: 0.08, green: 0.09, blue: 0.10).opacity(0.93)))   // near-solid: reads the same on light and dark backgrounds
                 .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(model.isActive ? model.palette.a.opacity(0.55) : .white.opacity(0.10), lineWidth: model.isActive ? 1.2 : 0.6))
         )
+        .overlay(alignment: .topTrailing) {               // close the card once you've read it: top right, like any window
+            if model.isActive && !model.busy {
+                CloseButton { model.dismiss() }.padding(.top, 12).padding(.trailing, 12)
+            }
+        }
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: model.isActive)
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: model.expanded)
         .animation(.easeInOut(duration: 0.25), value: model.transcript)

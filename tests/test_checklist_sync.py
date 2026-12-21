@@ -482,3 +482,11 @@ def test_saved_answers_are_confirmed_not_asked_again(tmp_path):
     q = agent._question_first("find jobs for me")
     assert q.startswith("Same as before?") and "lead an applied AI team" in q and "your resume" in q
     assert agent._question_first("more jobs please") == ""                       # once per session
+
+
+def test_question_in_the_last_sentences_is_the_users_turn():
+    from voicectl.agents.google_adk_agent import asks_something
+    assert asks_something('Before I search: any dream companies? If you like, add your resume. Or say "go ahead" and I\'ll use your profile.')
+    assert asks_something("Want me to apply?")
+    assert not asks_something("Here are 5 jobs. All linked below.")
+    assert not asks_something("Is it good? Yes. Here are the jobs. All set. Enjoy.")

@@ -56,6 +56,12 @@ RISKY_WORDS = re.compile(
 RESET_PHRASES = {"new session", "start over", "forget that", "reset", "reset session", "start a new session"}
 
 
+
+def asks_something(text: str) -> bool:
+    """A question in the last three sentences ("...your career? Or say 'go ahead'.") means the user's turn."""
+    parts = [p.strip() for p in re.findall(r"[^.?!]*[.?!]+|[^.?!]+$", (text or "").strip()) if p.strip()]
+    return any(p.endswith("?") for p in parts[-3:])
+
 class PlanGenerationError(Exception):
     """The model did not return a usable plan. Raised instead of silently
     substituting a fallback plan."""
@@ -283,8 +289,8 @@ class PrometheusBrowserAgent:
             have = "; ".join(known)
             if not missing:
                 return (f"Same as before? I have {have}. Say \"yes\" to go ahead, or tell me what changed "
-                        f"(drop a new resume on the widget to replace it).")
-            ask_for = ", ".join("a resume (drop it on the widget)" if m == "resume" else m.replace("_", " ") for m in missing)
+                        f"(add a new resume with the paperclip to replace it).")
+            ask_for = ", ".join("a resume (add it with the paperclip)" if m == "resume" else m.replace("_", " ") for m in missing)
             return (f"From before, I have {have}. Is that still right? And could you tell me {ask_for}? "
                     f"Or say \"go ahead\" to use what I have.")
         return ""
@@ -1307,7 +1313,7 @@ Only return the JSON, no explanation."""
                 yield TextDelta(self._block_ids, final)
                 yield TextEnd(self._block_ids)
 
-            self._asked_user = final.rstrip().endswith("?") and not failure_stop
+            self._asked_user = asks_something(final) and not failure_stop
             if publish_result:
                 self.bus.publish("result", text=final)
 
