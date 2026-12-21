@@ -169,6 +169,21 @@ never a second one.
   (7 tests) drives the real tool and the real `stream_turn`. The approval gate and RISKY_WORDS are untouched. The note
   widget and the `note` event were already built by Claude (93fe46d); this only wires the agent into them.
 
+### 1h. Browser agent: what broke complex requests, and what changed (Claude, 2026-12-21)
+
+Recorded real runs (real Chrome + Qwen) and fixed the causes; all general, nothing site-specific in code:
+- Page reads sent the top 3,500 chars wherever the page was scrolled, so scrolling showed nothing new. Reads now give
+  the text on screen from the scroll position plus a POSITION line; scrolling moves inner panels too (LinkedIn job list).
+- Qwen narrated before every tool call, copied that sentence on every step (8x) and then degraded into tool-call markup
+  as text. Working replies now carry no words (qwen_toolcalls.py); malformed text calls are recovered; markup is stripped.
+- The voice mode's <TaskComplexity> hint (written for Claude: checklist_set, narrate) is replaced for Qwen by the
+  checklist's own goals, so the agent follows the plan the user sees. An action answered with no tool call is nudged once.
+- New browser_find (Cmd+F; scrolls on for lazily built sections). Repeating an action is flagged, a third time fails.
+- Step budget per request: 15 browser steps (40 for explicitly big requests), warned at 3 left, then asked for the answer.
+- Chrome: tab lookup by id (no "Invalid index" when tabs change); page-load wait capped at 12 s.
+- Site skills: prompts/sites/<site>.md, added when the request names the site or the agent lands on it
+  (src/voicectl/agents/site_skills.py). docs/domain-knowledge/ is untouched; worth folding into this.
+
 ### 1g. Done by Claude on 2026-12-20 (do not redo; review welcome). Works on any site, nothing site-specific in code
 - **1b fixed (`agents/browser.py`, `agents/chrome.py`):** `READ_JS` keeps a description of each numbered element in
   `window.__vcReg`; `FIND_JS` (used by `click_js`, `type_js` and Playwright's `_find`) finds the same element again by

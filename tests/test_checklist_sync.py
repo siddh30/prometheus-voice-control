@@ -159,7 +159,7 @@ async def test_step_line_shows_actions_in_plain_words_and_hides_scrolls_and_read
     await tool(agent, "browser_read")()
     await tool(agent, "browser_click")(7, "Click on the Easy Apply filter")
     steps = [d["text"] for t, d in events if t == "step"]
-    assert steps == ["Go to linkedin.com", "Go to linkedin.com", "Click Easy Apply filter", "Click Easy Apply filter"]
+    assert steps == ["Go to linkedin.com/jobs", "Go to linkedin.com/jobs", "Click Easy Apply filter", "Click Easy Apply filter"]
     assert not cards(events)                                                   # actions never become card items
 
 
@@ -272,3 +272,121 @@ async def test_tracking_never_blocks_the_agent(tmp_path):
     gate.set()
     await settle()
     assert [i["status"] for i in last_card(events)] == ["done", "in_progress"]
+
+
+# ---- 2026-12-20 diagnosis: what broke complex requests ----
+
+def test_step_labels_say_where_the_agent_went():
+    from voicectl.agents.google_adk_agent import PrometheusBrowserAgent as A
+    assert A._card_label("goto: https://www.linkedin.com/in/me/") == "Go to linkedin.com/in/me"
+    assert A._card_label("goto: https://www.google.com/search?q=best+pizza") == "Search google.com for 'best pizza'"
+    assert A._card_label("goto: https://example.com") == "Go to example.com"
+    assert A._card_label("find: Ingredients") == "Find 'Ingredients' on the page"
+
+
+def test_working_steps_carry_no_words_and_broken_calls_are_recovered():
+    from google.genai import types
+    from voicectl.agents.qwen_toolcalls import _recover, strip_markup
+    # A reply that calls a tool loses its narration, so the sentence can't pile up in the history and be copied.
+    r = SimpleNamespace(content=types.Content(role="model", parts=[
+        types.Part(text="I'll open LinkedIn and find positions."),
+        types.Part(function_call=types.FunctionCall(name="browser_goto", args={"url": "https://x.com"}))]))
+    _recover(r)
+    assert [p.function_call.name for p in r.content.parts] == ["browser_goto"]
+    # The malformed call that ended the LinkedIn request (no opening <tool_call>, stray </parameter>).
+    r = SimpleNamespace(content=types.Content(role="model", parts=[types.Part(
+        text="I'll open LinkedIn.\n<function=browser_back>\n</parameter>\n</function>\n</tool_call>")]))
+    _recover(r)
+    assert [p.function_call.name for p in r.content.parts if p.function_call] == ["browser_back"]
+    assert not any(p.text for p in r.content.parts)
+    assert strip_markup("Done.</tool_call>") == "Done."
+
+
+def test_the_agent_gets_the_checklist_plan_instead_of_the_claude_hint():
+    from voicectl.agents.google_adk_agent import PrometheusBrowserAgent as A
+    claude_hint = '<TaskComplexity level="multi">... call checklist_set ...</TaskComplexity>'
+    out = A._qwen_hints(claude_hint, "multi", ["Read your LinkedIn profile", "Search matching jobs"])
+    assert "checklist_set" not in out and "1. Read your LinkedIn profile" in out
+    assert A._qwen_hints(claude_hint, "single", []) == ""
+
+
+def test_page_text_follows_the_scroll_position():
+    from voicectl.agents.browser import READ_JS, format_page
+    assert "scrollTop" in READ_JS and "position" in READ_JS
+    page = format_page('{"url": "u", "title": "t", "position": "40% down the page; scroll down for more", '
+                       '"text": "Ingredients", "elements": []}')
+    assert "POSITION: 40% down" in page
+
+
+@pytest.mark.asyncio
+async def test_an_action_answered_without_a_tool_is_nudged_once(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    sent = []
+
+    class Runner:
+        async def run_async(self, user_id, session_id, new_message):
+            sent.append(new_message.parts[0].text)
+            say = "I've opened your profile." if len(sent) == 1 else "Your profile is open."
+            yield SimpleNamespace(content=SimpleNamespace(parts=[SimpleNamespace(
+                text=say, function_call=None, thought=None)]), turn_complete=True)
+
+    async def session():
+        return Runner(), "s"
+    agent._ensure_session = session
+    out = [e async for e in agent.stream_turn("open my profile", complexity="single")]
+    assert len(sent) == 2 and "not used any tool" in sent[1]
+    assert out[-1].text == "Your profile is open."
+
+
+@pytest.mark.asyncio
+async def test_repeating_the_same_action_is_pointed_out(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    first = await tool(agent, "browser_goto")("https://example.com")
+    again = await tool(agent, "browser_goto")("https://example.com")
+    assert not first.startswith("Note:") and again.startswith("Note: this is the same action")
+
+
+def test_site_notes_are_given_where_they_apply_and_only_once(tmp_path):
+    from voicectl.agents import site_skills
+    skills = site_skills.load()
+    assert {"linkedin", "gmail", "google", "youtube", "github"} <= {k.name for k in skills}
+    assert [k.name for k in site_skills.for_request("check my inbox", skills)] == ["gmail"]
+    assert site_skills.for_url("https://mail.google.com/mail/u/0/", skills).name == "gmail"
+    assert site_skills.for_url("https://news.ycombinator.com/", skills) is None
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    assert "linkedin.com/jobs/search" in agent._skills_for_request("open LinkedIn jobs")
+    assert agent._skills_for_request("open LinkedIn again") == ""                 # once per session
+
+
+@pytest.mark.asyncio
+async def test_scrolling_reaches_panels_inside_app_like_pages():
+    from voicectl.agents.browser import scroll_js
+    js = scroll_js("down", 1)
+    assert "overflowY" in js and "scrollBy" in js
+    assert scroll_js("sideways", 1) == "'BAD_DIRECTION'"
+
+
+def test_a_request_has_a_step_budget(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    t = SimpleNamespace(name="browser_click")
+    limit = agent._max_steps()
+    for _ in range(limit - 3):
+        assert agent._budget_gate(t, {}, None) is None
+    assert "3 browser steps left" in agent._budget_note(t, {}, None, {"result": "page"})["result"]
+    for _ in range(3):
+        assert agent._budget_gate(t, {}, None) is None
+    over = agent._budget_gate(t, {}, None)
+    assert over and "Do not call any more browser tools" in over["result"]
+    assert agent._budget_gate(SimpleNamespace(name="remember"), {}, None) is None   # only browser steps count
+
+
+def test_big_requests_get_a_bigger_budget_only_when_asked(tmp_path):
+    from voicectl.agents.google_adk_agent import PrometheusBrowserAgent as A
+    assert not A._is_big_request("get the relevant positions for my profile", "multi")
+    assert A._is_big_request("do a deep dive on AI roles in New York", "multi")
+    assert A._is_big_request("find 20 jobs for me", "multi")
+    assert not A._is_big_request("top 3 stories on hacker news", "multi")
+    assert A._is_big_request("anything", "extended")
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    agent._big_request = True
+    assert agent._max_steps() == 40

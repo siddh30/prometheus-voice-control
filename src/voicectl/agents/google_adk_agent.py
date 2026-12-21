@@ -22,7 +22,9 @@ from urllib.parse import urlparse
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 from google.adk.agents import Agent
-from google.adk.models.lite_llm import LiteLlm
+from google.adk.models.lite_llm import LiteLlm  # noqa: F401
+from voicectl.agents import site_skills
+from voicectl.agents.qwen_toolcalls import QwenLiteLlm, strip_markup
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
@@ -65,6 +67,13 @@ def _strip_code_fences(text: str) -> str:
     if m:
         return m.group(1).strip()
     return text
+
+
+BIG_REQUEST = re.compile(r"\b(deep[- ]dive|thorough(ly)?|in[- ]depth|exhaustive(ly)?|take your time|as many as|every single|"
+                         r"comprehensive(ly)?|research)\b", re.I)
+ACTION_LEVELS = ("single", "multi", "extended")       # the voice mode's complexity levels that mean "do something"
+NO_TOOL_NUDGE = ("You have not used any tool for this request, so nothing has happened yet. Do it now with the browser "
+                 "tools, then answer. Do not describe what you would do.")
 
 
 class PrometheusBrowserAgent:
@@ -119,6 +128,13 @@ class PrometheusBrowserAgent:
         self._denied_actions: set[str] = set()  # Remember denied actions for the current turn
         self._approved_actions: set[str] = set()  # Remember approved actions for the current turn
         self._consecutive_failures: int = 0  # Failed browser actions in a row (loop guard)
+        self._last_action: str | None = None   # the previous action and its page (see _same_as_last)
+        self._last_page: str | None = None
+        self._repeats = 0
+        self._steps_used = 0
+        self._big_request = False
+        self.site_skills = site_skills.load()     # prompts/sites/*.md, added only where they apply
+        self._skills_given: set[str] = set()       # per session: each site's notes are given once
         self._current_plan: Plan | None = None  # Current plan being executed
         self.timeline = None
         self.mode_name = "agent"
@@ -213,12 +229,67 @@ class PrometheusBrowserAgent:
         """https://www.simplyrecipes.com/recipes/x -> simplyrecipes.com (what a person would call the page)."""
         return re.sub(r"^https?://(www\.)?", "", url.strip()).split("/")[0] or url
 
+    def _same_as_last(self, action: str, page: str) -> str:
+        """Tell the model when it repeats the action it just took and the page came back the same: on 2026-12-20 it
+        ran the same find three times in a row. Scrolls are exempt (scrolling again moves on)."""
+        repeat = action == self._last_action
+        self._repeats = self._repeats + 1 if repeat else 0
+        self._last_action, self._last_page = action, page
+        if self._repeats >= 2:
+            # Ignored the note below and did it a third time (2026-12-20: the same find, three times).
+            raise RuntimeError("You have now done exactly this three times. Stop repeating it: use what the page "
+                               "already shows, try a different action, or give the final answer.")
+        page = self._with_site_notes(page)
+        if repeat:
+            return ("Note: this is the same action as your previous one. Do not repeat it: "
+                    "use what you already have, try something different, or give the final answer.\n\n" + page)
+        return page
+
+    def _with_site_notes(self, page: str) -> str:
+        """The first time the agent lands on a site with a skill file this session, its notes follow the page."""
+        skill = site_skills.for_url(getattr(self.browser, "last_url", ""), self.site_skills)
+        if not skill or skill.name in self._skills_given:
+            return page
+        self._skills_given.add(skill.name)
+        return f"{page}\n\n{skill.text()}"
+
+    def _skills_for_request(self, text: str) -> str:
+        """Notes for the sites the request names, given up front so the first step can already use them."""
+        new = [k for k in site_skills.for_request(text, self.site_skills) if k.name not in self._skills_given]
+        self._skills_given.update(k.name for k in new)
+        return "\n\n".join(k.text() for k in new)
+
+    @staticmethod
+    def _place(url: str) -> str:
+        """Where a goto lands, as a person would say it: the site plus the first part of the path, so two visits to
+        one site read differently ("linkedin.com/in/me", "linkedin.com/jobs/search"), and a search shows its words."""
+        site = PrometheusBrowserAgent._site(url)
+        rest = re.sub(r"^https?://", "", url.strip())
+        path = ("/" + rest.split("/", 1)[1] if "/" in rest else "").split("#")[0]
+        path, _, query = path.partition("?")
+        words = re.search(r"(?:^|&)(?:q|query|keywords|search_query|k|term)=([^&]+)", query)
+        if words:
+            from urllib.parse import unquote_plus
+            return f"search:{site}:{unquote_plus(words.group(1))[:40]}"
+        segs = [x for x in path.split("/") if len(x) > 1 and not x.isdigit()]   # skip codes like /u/0/
+        if len(segs) > 2:
+            segs = [segs[0], "…", segs[-1]]               # /in/name/details/experience -> in/…/experience
+        if segs and len("/".join(segs)) <= 40 and not re.search(r"\d{5,}", "/".join(segs)):
+            return f"{site}/{'/'.join(segs)}"
+        return site
+
     @staticmethod
     def _card_label(step_text: str) -> str:
         """How a direct tool step reads on the checklist card ("" = not shown)."""
         verb, _, rest = step_text.partition(": ")
         if verb == "goto":
-            return f"Go to {PrometheusBrowserAgent._site(rest)}"
+            place = PrometheusBrowserAgent._place(rest)
+            if place.startswith("search:"):
+                _, site, words = place.split(":", 2)
+                return f"Search {site} for '{words}'"
+            return f"Go to {place}"
+        if verb == "find":
+            return f"Find '{rest[:40]}' on the page"
         if verb == "click":
             what = re.sub(r"^(click|tap|press)\s+(on\s+)?(the\s+)?", "", rest.strip(), flags=re.I)
             return f"Click {what[:60]}"
@@ -377,7 +448,7 @@ class PrometheusBrowserAgent:
             self._step(step_text, "in_progress")
             self.bus.publish("state", state="acting")
             try:
-                result = await self.browser.goto(url)
+                result = self._same_as_last(f"goto {url}", await self.browser.goto(url))
                 self._consecutive_failures = 0
                 self._step(step_text, "done")
                 return result
@@ -408,7 +479,7 @@ class PrometheusBrowserAgent:
                 self._step(step_text, "failed")
                 return f"Action not approved: {description}"
             try:
-                result = await self.browser.click(index)
+                result = self._same_as_last(f"click {index} {getattr(self.browser, 'last_url', '')}", await self.browser.click(index))
                 self._consecutive_failures = 0
                 self._step(step_text, "done")
                 return result
@@ -439,6 +510,21 @@ class PrometheusBrowserAgent:
             self._step(step_text, "in_progress")
             try:
                 result = await self.browser.scroll(direction, amount)
+                self._consecutive_failures = 0
+                self._step(step_text, "done")
+                return result
+            except Exception as e:
+                return self._fail_step(step_text, e)
+
+        async def browser_find(text: str) -> str:
+            """Jump to where a word or short phrase appears on the current page (like Cmd+F), e.g. "Ingredients",
+            "Experience", "Price". Much faster than scrolling on long pages. Returns the page from that point."""
+            step_text = f"find: {text}"
+            self._step(step_text, "in_progress")
+            try:
+                if not hasattr(self.browser, "find"):
+                    raise LookupError("Find is not available in this browser; scroll instead.")
+                result = self._same_as_last(f"find {text} {getattr(self.browser, 'last_url', '')}", await self.browser.find(text))
                 self._consecutive_failures = 0
                 self._step(step_text, "done")
                 return result
@@ -512,6 +598,7 @@ class PrometheusBrowserAgent:
             FunctionTool(func=browser_click),
             FunctionTool(func=browser_type),
             FunctionTool(func=browser_scroll),
+            FunctionTool(func=browser_find),
             FunctionTool(func=browser_back),
             FunctionTool(func=browser_forward),
             FunctionTool(func=browser_screenshot),
@@ -522,7 +609,7 @@ class PrometheusBrowserAgent:
         """Create the ADK agent with browser tools."""
         model_name = self.config.get("agent.adk.model", "Qwen4-35B-A3B")
         api_base, api_key = self._llm_endpoint()
-        llm_model = LiteLlm(
+        llm_model = QwenLiteLlm(
             model=f"openai/{model_name}",
             api_base=api_base,
             api_key=api_key,
@@ -545,9 +632,47 @@ class PrometheusBrowserAgent:
             # Search'") and its steps failed on real sites; the model browses step by step instead. Opt back in
             # with agent.adk.plan_tool: true.
             tools=[t for t in tools if t.func.__name__ != "plan" or self.config.get("agent.adk.plan_tool", False)],
+            before_tool_callback=self._budget_gate,
+            after_tool_callback=self._budget_note,
         )
 
         return agent
+
+    # ---- step budget: a request may not wander on and on ----
+    # On 2026-12-21 "get all the relevant positions for my profile" opened ten job postings one by one until the
+    # 50-event hard stop. The agent now has a budget of browser steps per request (agent.adk.max_steps, default 15):
+    # it is told when 3 are left, and once it is spent, tools stop running and it is asked for the answer it has.
+    def _max_steps(self) -> int:
+        if self._big_request:
+            return int(self.config.get("agent.adk.max_steps_large", 40) or 40)
+        return int(self.config.get("agent.adk.max_steps", 15) or 15)
+
+    @staticmethod
+    def _is_big_request(text: str, complexity: str) -> bool:
+        """The user asks for a large job in so many words ("deep dive", "be thorough", "find 20 jobs"), or the
+        router rated it extended. Everything else stays small: the user says they will ask when they want more."""
+        if complexity == "extended" or BIG_REQUEST.search(text):
+            return True
+        return any(int(n) > 5 for n in re.findall(r"\b(\d{1,3})\b", text))
+
+    def _budget_gate(self, tool, args, tool_context):
+        if not tool.name.startswith("browser_"):
+            return None
+        self._steps_used += 1
+        if self._steps_used > self._max_steps():
+            log.info("step budget (%d) used up; asking for the answer", self._max_steps())
+            return {"result": (f"Not done: the step limit for one request ({self._max_steps()} browser steps) is used "
+                               "up. Do not call any more browser tools. Give the final answer now from what you already "
+                               "have (with finish when you have results), and list what you did not get to as not done.")}
+        return None
+
+    def _budget_note(self, tool, args, tool_context, tool_response):
+        left = self._max_steps() - self._steps_used
+        if tool.name.startswith("browser_") and 0 < left <= 3 and isinstance(tool_response, dict):
+            r = dict(tool_response)
+            r["result"] = f"{r.get('result', '')}\n\n(Only {left} browser step{'s' if left > 1 else ''} left for this request: finish up.)"
+            return r
+        return None
 
     async def _ensure_session(self) -> tuple[Runner, str]:
         """Ensure we have an active runner and session."""
@@ -578,6 +703,7 @@ class PrometheusBrowserAgent:
         self._runner = None
         self._session_id = None
         self._session_row = None
+        self._skills_given.clear()
         self._dead_ends.clear()
 
     def _recap(self) -> str:
@@ -867,6 +993,28 @@ Only return the JSON, no explanation."""
                 final = ev.text
         return final
 
+    async def _plan_for(self, complexity: str) -> list[str]:
+        """For a multi-step request, the checklist's goals, so the agent works to the same plan the user is watching.
+        The planner is one short call (~1 s); after 3 s the agent starts without it rather than keep the user waiting."""
+        if complexity not in ("multi", "extended") or not self.milestones.request:
+            return []
+        return await self.milestones.goals(timeout=3.0)
+
+    @staticmethod
+    def _qwen_hints(hints: str, complexity: str, goals: list[str]) -> str:
+        """The voice mode's <TaskComplexity> hint is written for the Claude agent (narrate, call checklist_set). This
+        agent has no checklist tool (the card is planned and ticked beside it, agents/milestones.py), and narrating
+        before each step made Qwen repeat itself until it broke, so the hint is replaced with the plan itself."""
+        if "<TaskComplexity" not in (hints or ""):
+            return hints
+        if goals:
+            plan = "\n".join(f"{n}. {g}" for n, g in enumerate(goals, 1))
+            return ("Plan (the user sees these goals as a checklist that ticks off as you reach them; work through them "
+                    "in order, by the most direct route, and do not stop until the last one is done):\n" + plan)
+        if complexity == "none":
+            return "Plain conversation: answer in a sentence or two, no browsing."
+        return ""
+
     async def stream_turn(
         self,
         text: str,
@@ -888,7 +1036,7 @@ Only return the JSON, no explanation."""
         
         # A fresh card per request: the previous request's plan or steps must not linger. A short follow-up
         # ("yes", "go ahead", "the second one") continues the same request, so it keeps the card and its title.
-        if len(text.split()) > 3 or not self._card_task:
+        if not _retried and (len(text.split()) > 3 or not self._card_task):
             self.checklist = []
             self.plan_summary = ""
             self._card_task = text
@@ -905,6 +1053,11 @@ Only return the JSON, no explanation."""
         self._denied_actions.clear()
         self._approved_actions.clear()
         self._consecutive_failures = 0
+        self._last_action = self._last_page = None
+        self._repeats = 0
+        if not _retried and (len(text.split()) > 3 or not self._card_task):
+            self._steps_used = 0                       # a follow-up ("yes", "go on") keeps the same budget
+            self._big_request = self._is_big_request(text, complexity)
 
         # Create a task to track this turn for cancellation
         self._current_task = asyncio.current_task()
@@ -917,13 +1070,21 @@ Only return the JSON, no explanation."""
             prompt = text
             if context:
                 prompt = f"{context}\n\nTask: {text}"
+            hints = self._qwen_hints(hints, complexity, await self._plan_for(complexity)) if not _retried else ""
             if hints:
                 prompt = f"{hints}\n\n{prompt}"
+            notes = self._skills_for_request(text) if not _retried else ""
+            if notes:
+                prompt = f"{prompt}\n\n{notes}"
+            if _retried:
+                prompt = NO_TOOL_NUDGE
 
             user_message = types.Content(role="user", parts=[types.Part(text=prompt)])
 
             # Run the agent
             events = []
+            tools_used = 0
+            held_back = False
             step_count = 0
             failure_stop = False  # set when the consecutive-failure cap trips
             async for event in runner.run_async(
@@ -937,11 +1098,20 @@ Only return the JSON, no explanation."""
                     break
 
                 events.append(event)
+                parts = (event.content.parts if event.content else None) or []
+                if any(p.function_call for p in parts):
+                    tools_used += 1
+                elif (not tools_used and not _retried and complexity in ACTION_LEVELS
+                      and any(p.text and p.text.strip() for p in parts)):
+                    # An action request answered without a single tool call: Qwen sometimes says "I've opened your
+                    # profile" without opening anything (2026-12-20). Hold that answer back and nudge it once.
+                    held_back = True
+                    break
 
                 # Yield text deltas
                 if event.content and event.content.parts:
                     for part in event.content.parts:
-                        if part.text:
+                        if part.text and not getattr(part, "thought", None) and strip_markup(part.text):
                             if self._finish_summary:
                                 # The model is talking after calling
                                 # finish(): the summary is the answer
@@ -950,7 +1120,7 @@ Only return the JSON, no explanation."""
                                 continue
                             self._block_ids += 1
                             yield TextStart(self._block_ids)
-                            yield TextDelta(self._block_ids, part.text)
+                            yield TextDelta(self._block_ids, strip_markup(part.text))
                             yield TextEnd(self._block_ids)
 
                 # Check for completion
@@ -971,6 +1141,12 @@ Only return the JSON, no explanation."""
                                 self._consecutive_failures)
                     failure_stop = True
                     break
+
+            if held_back:
+                log.warning("action request answered without using a tool; nudging once")
+                async for ev in self.stream_turn(text, context, "", complexity, publish_result, _retried=True):
+                    yield ev
+                return
 
             final = ""
             if failure_stop:
@@ -1016,8 +1192,8 @@ Only return the JSON, no explanation."""
                 final = self._say_failure(*self._last_failure) if self._last_failure else \
                     "Sorry, I didn't get an answer from the model that time. Please ask again."
 
-            # Strip any leaked reasoning text
-            final = self._strip_reasoning(final)
+            # Strip any leaked reasoning text, and any tool-call markup Qwen wrote as text
+            final = strip_markup(self._strip_reasoning(final))
 
             if self._finish_summary and not failure_stop:
                 # finish() was called: the summary is what the user hears

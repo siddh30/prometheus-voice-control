@@ -25,7 +25,11 @@ log = logging.getLogger("voicectl.milestones")
 PLAN_PROMPT = """Break this request to a browser assistant into the 2 to 5 goals a person would see as progress.
 Each goal: at most 6 words, starts with a verb, about WHAT gets done (for example "Open LinkedIn jobs", "Search VP AI
 roles in New York", "Pick the best matches", "Summarise them for you"). Never mention clicking, scrolling, reading,
-typing or element names. If the request is a single quick action, return just 1 goal.
+typing or element names. Plan the most direct route a capable person would take: go straight to the page that
+answers the request (a profile, a search, a list sorted the way the request asks) rather than a home page. When the
+request depends on the user's own information on a site (their profile, orders, inbox, history), the first goal opens
+and reads that page (for example "Read your LinkedIn profile"), and later goals use what it says. The last goal
+delivers what was asked for. If the request is a single quick action, return just 1 goal.
 Request: {request}
 Answer with a JSON array of strings only."""
 
@@ -35,7 +39,8 @@ Goals:
 What it has done so far (oldest first):
 {steps}
 {final}Which goals are done? A goal is done when the steps or the final answer show it happened: visiting a page
-completes "open" / "review" / "check" goals for that page, a search URL or typed search completes "search" goals, and
+completes "open" / "read" / "review" / "check" goals for that exact page (a site's home page or feed does not
+complete "open your profile"), a search URL or typed search completes "search" goals, and
 a final answer that lists, compares, matches or summarises results completes those goals.
 Answer with JSON only: {{"done": [goal numbers]}}"""
 
@@ -80,6 +85,15 @@ class Milestones:
             self._dirty = True
             return
         self._tracking = asyncio.create_task(self._track_loop())
+
+    async def goals(self, timeout: float) -> list[str]:
+        """The planned goals, waiting up to `timeout` seconds for the plan. [] when there is none (yet)."""
+        if self._planning and not self._planning.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(self._planning), timeout)
+            except Exception:
+                return []
+        return [i["text"] for i in self.items]
 
     async def finish(self, final_answer: str) -> None:
         """The turn ended: one last check with the answer, then nothing is left looking in progress."""

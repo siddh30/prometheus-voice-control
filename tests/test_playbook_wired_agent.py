@@ -176,7 +176,7 @@ async def test_agent_instruction_teaches_browsing_and_the_answer_format(config, 
     text = adk_agent.instruction(None)
     assert "most recent tool result" in text and "browser_goto with its address" in text
     assert "Never open with" in text and "## Not done" in text
-    assert "linkedin.com/jobs/search" in text
+    assert "linkedin.com/jobs/search" not in text and "Site notes" in text   # site shortcuts live in prompts/sites/
     assert "plan" not in [t.func.__name__ for t in adk_agent.tools]
 
 

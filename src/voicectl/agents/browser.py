@@ -25,6 +25,23 @@ log = logging.getLogger("voicectl.browser")
 
 SELECTOR = "a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[contenteditable=true]"
 
+# What scrolls: the window, or, when the window can't (LinkedIn's job list, Gmail, chat apps and other app-like pages
+# keep the page fixed and scroll a panel inside it), the largest visible panel that can. Before this, scrolling such a
+# page did nothing and the agent scrolled in circles.
+SCROLLER_JS = """(() => {
+  const doc = document.scrollingElement || document.documentElement;
+  if (doc.scrollHeight > innerHeight * 1.05) return doc;
+  let best = null, area = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.scrollHeight <= el.clientHeight + 20 || el.clientHeight < 150) continue;
+    const oy = getComputedStyle(el).overflowY; if (oy !== 'auto' && oy !== 'scroll') continue;
+    const r = el.getBoundingClientRect(); const a = r.width * r.height;
+    if (r.bottom > 0 && r.top < innerHeight && a > area) { best = el; area = a; }
+  }
+  return best || doc;
+})()"""
+
+
 # Injected into the page. Numbers every visible interactive element (data-vc="N") and returns everything as JSON.
 # It also keeps a description of each numbered element in window.__vcReg, because script-heavy pages (LinkedIn, Bing,
 # recipe sites) redraw themselves after loading and drop the data-vc attributes: FIND_JS uses the description to find the
@@ -46,10 +63,36 @@ READ_JS = r"""
     if (n >= 80) break;
   }
   window.__vcReg = reg;
-  return JSON.stringify({url: location.href, title: document.title,
-                         text: (document.body ? document.body.innerText : '').slice(0, %d), elements: out});
+  // The text the user would see from where the page is scrolled to (a little above, about two screens below), not
+  // the top of the page: with the top only, scrolling never showed the model anything new and it scrolled in circles.
+  const parts = []; let size = 0, prev = null;
+  const rects = new Map();
+  const walk = document.body ? document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT) : null;
+  while (walk && size < %d) {
+    const t = walk.nextNode(); if (!t) break;
+    const s = t.nodeValue.replace(/\s+/g, ' ').trim(); if (!s) continue;
+    const p = t.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/i.test(p.tagName)) continue;
+    let r = rects.get(p);
+    if (r === undefined) {
+      const b = p.getBoundingClientRect();
+      r = (b.width > 0 && b.height > 0 && b.bottom > -innerHeight * 0.25 && b.top < innerHeight * 2.5
+           && (!p.checkVisibility || p.checkVisibility({visibilityProperty: true})));
+      rects.set(p, r);
+    }
+    if (!r) continue;
+    parts.push((prev && prev !== p && !prev.contains(p) && !p.contains(prev) ? '\n' : ' ') + s);
+    size += s.length + 1; prev = p;
+  }
+  const sc = %s;
+  const view = sc.clientHeight || innerHeight, top = sc.scrollTop || 0;
+  const max = Math.max(1, sc.scrollHeight - view);
+  const pct = Math.round(100 * Math.min(1, top / max));
+  const position = sc.scrollHeight <= view * 1.05 ? 'the whole page fits on screen'
+    : (top + view >= sc.scrollHeight - 4 ? 'bottom of the page' : pct + '%% down the page; scroll down for more');
+  return JSON.stringify({url: location.href, title: document.title, position,
+                         text: parts.join('').trim().slice(0, %d), elements: out});
 })()
-""" % (SELECTOR, MAX_TEXT)
+""" % (SELECTOR, MAX_TEXT, SCROLLER_JS, MAX_TEXT)
 
 # The element numbered N in the latest read: by its data-vc attribute, or, when the page redrew itself since, by the
 # description READ_JS kept (same tag and the same link target, or the same label / name / aria-label). Re-stamps it.
@@ -106,11 +149,42 @@ def type_js(index: int, text: str, submit: bool) -> str:
       return 'OK'; })()""" % (FIND_JS, index, json.dumps(text), "true" if submit else "false")
 
 
+FIND_SCROLLS = 8          # browser find: how many times to scroll on and look again for text a page builds lazily
+SCROLL_POS_JS = f"(() => {{ const s = {SCROLLER_JS}; return String(s.scrollTop || 0) + '/' + s.scrollHeight; }})()"
+
+
 def scroll_js(direction: str, amount: float) -> str:
-    return {"down": f"window.scrollBy(0, innerHeight * 0.85 * {amount}); 'OK'",
-            "up": f"window.scrollBy(0, -innerHeight * 0.85 * {amount}); 'OK'",
-            "top": "window.scrollTo(0, 0); 'OK'",
-            "bottom": "window.scrollTo(0, document.body.scrollHeight); 'OK'"}.get(direction, "'BAD_DIRECTION'")
+    move = {"down": f"s.scrollBy(0, h * 0.85 * {amount})", "up": f"s.scrollBy(0, -h * 0.85 * {amount})",
+            "top": "s.scrollTo(0, 0)", "bottom": "s.scrollTo(0, s.scrollHeight)"}.get(direction)
+    if not move:
+        return "'BAD_DIRECTION'"
+    return f"(() => {{ const s = {SCROLLER_JS}; const h = Math.min(innerHeight, s.clientHeight || innerHeight); {move}; return 'OK'; }})()"
+
+
+def find_js(text: str) -> str:
+    """Scroll to where `text` appears on the page, like Cmd+F. Prefers a heading ("Ingredients", "Experience") over a
+    mention in a menu or a sentence, and anything below the top bar over the bar itself. 'OK' or 'NOT_FOUND'."""
+    return """(() => {
+  const q = %s.toLowerCase().replace(/\\s+/g, ' ').trim();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let best = null, bestScore = -1;
+  while (true) {
+    const t = walk.nextNode(); if (!t) break;
+    const v = t.nodeValue.toLowerCase().replace(/\\s+/g, ' ');
+    if (!v.includes(q)) continue;
+    const el = t.parentElement; if (!el || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/i.test(el.tagName)) continue;
+    const r = el.getBoundingClientRect(); if (r.width === 0 || r.height === 0) continue;
+    if (el.closest('nav,header,footer,[role=navigation],[role=banner]')) { if (bestScore < 0) { best = el; bestScore = 0; } continue; }
+    let score = 1;
+    if (el.closest('h1,h2,h3,h4,h5,h6,[role=heading],legend,th,dt,label,summary')) score += 4;
+    if (v.trim() === q) score += 2;
+    if (score > bestScore) { best = el; bestScore = score; }
+    if (score >= 7) break;
+  }
+  if (!best) return 'NOT_FOUND';
+  best.scrollIntoView({block: 'start'}); window.scrollBy(0, -80);
+  return 'OK';
+})()""" % json.dumps(text)
 
 
 def press_js(key: str) -> str:
@@ -151,7 +225,8 @@ def format_page(raw: str) -> str:
     d = json.loads(raw)
     lines = [f"[{e['n']}] {e['tag']}{'(' + e['type'] + ')' if e['type'] else ''} {e['label']}"
              + (f" -> {e['href']}" if e['href'] else "") for e in d["elements"]]
-    return f"URL: {d['url']}\nTITLE: {d['title']}\n\nTEXT:\n{d['text']}\n\nELEMENTS:\n" + "\n".join(lines)
+    pos = f"\nPOSITION: {d['position']}" if d.get("position") else ""
+    return f"URL: {d['url']}\nTITLE: {d['title']}{pos}\n\nTEXT (what is on screen now):\n{d['text']}\n\nELEMENTS:\n" + "\n".join(lines)
 
 
 class BrowserBackend(Protocol):
@@ -260,6 +335,25 @@ class PlaywrightBrowser:
             raise ValueError("direction must be down, up, top or bottom")
         await page.wait_for_timeout(500)
         return await self.read()
+
+    async def find(self, text: str) -> str:
+        page = await self.page()
+        stuck = 0
+        for _ in range(FIND_SCROLLS):                  # see ChromeBrowser.find: sections built only when scrolled to
+            if await page.evaluate(find_js(text)) == "OK":
+                await page.wait_for_timeout(400)
+                return await self.read()
+            before = await page.evaluate(SCROLL_POS_JS)
+            await page.evaluate(scroll_js("down", 2))
+            await page.wait_for_timeout(600)
+            if await page.evaluate(SCROLL_POS_JS) == before:
+                stuck += 1
+                if stuck >= 2:
+                    break
+                await page.wait_for_timeout(800)
+            else:
+                stuck = 0
+        raise LookupError(f"'{text}' is not on this page. Try a shorter or different word, or scroll.")
 
     async def back(self) -> str:
         await (await self.page()).go_back(wait_until="domcontentloaded", timeout=15000)

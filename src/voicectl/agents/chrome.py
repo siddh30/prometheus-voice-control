@@ -12,10 +12,13 @@ Voice Control may control Chrome (System Settings > Privacy & Security > Automat
 
 import asyncio
 import json
+import logging
 
 from voicectl import platform
 
-from voicectl.agents.browser import MISSING_HELP, READ_JS, SETTLE_JS, click_js, format_page, media_js, press_js, scroll_js, type_js
+from voicectl.agents.browser import MISSING_HELP, READ_JS, SETTLE_JS, click_js, find_js, FIND_SCROLLS, SCROLL_POS_JS, format_page, media_js, press_js, scroll_js, type_js
+
+log = logging.getLogger("voicectl.agents.chrome")
 
 JS_OFF_HELP = ("SETUP NEEDED: Chrome isn't allowing remote control yet (its 'Allow JavaScript from Apple Events' setting is off). "
                "Tell the user in one plain sentence, ask if you may switch it on for them, and if they agree call chrome_setup. "
@@ -63,20 +66,27 @@ end run
 '''
 
 
-FIND_TAB = """
-on run argv
-  set tid to (item 1 of argv) as text
+# Finding Prometheus's tab by id. Looping "repeat with t in tabs of w" keeps index references ("item 29 of every tab
+# of item 1 of every window") that break with "Invalid index" when tabs open, close or move while it runs, which ended a
+# LinkedIn request on 2026-12-21. "first tab whose id is ..." asks Chrome directly and has no such references.
+_LOOKUP = """
+on findTab(tid)
   tell application "%(app)s"
-    repeat with w in windows
-      repeat with t in tabs of w
-        if ((id of t) as text) is tid then return "FOUND"
-      end repeat
+    repeat with w in (get every window)
+      try
+        return (first tab of w whose id is tid)
+      end try
     end repeat
   end tell
-  return "NONE"
+  return missing value
+end findTab
+"""
+FIND_TAB = _LOOKUP + """
+on run argv
+  if findTab((item 1 of argv) as integer) is missing value then return "NONE"
+  return "FOUND"
 end run
 """
-
 NEW_TAB = """
 on run argv
   tell application "%(app)s"
@@ -86,51 +96,28 @@ on run argv
   end tell
 end run
 """
-
-RUN_JS = """
+RUN_JS = _LOOKUP + """
 on run argv
-  set tid to (item 1 of argv) as text
+  set t to findTab((item 1 of argv) as integer)
+  if t is missing value then error "Prometheus's Chrome tab was closed"
   set js to item 2 of argv
-  tell application "%(app)s"
-    repeat with w in windows
-      repeat with t in tabs of w
-        if ((id of t) as text) is tid then return (execute t javascript js)
-      end repeat
-    end repeat
-  end tell
-  error "Prometheus's Chrome tab was closed"
+  tell application "%(app)s" to return (execute t javascript js)
 end run
 """
-
-NAVIGATE = """
+NAVIGATE = _LOOKUP + """
 on run argv
-  set tid to (item 1 of argv) as text
+  set t to findTab((item 1 of argv) as integer)
+  if t is missing value then error "Prometheus's Chrome tab was closed"
   set u to item 2 of argv
-  tell application "%(app)s"
-    repeat with w in windows
-      repeat with t in tabs of w
-        if ((id of t) as text) is tid then
-          set URL of t to u
-          return "OK"
-        end if
-      end repeat
-    end repeat
-  end tell
-  error "Prometheus's Chrome tab was closed"
+  tell application "%(app)s" to set URL of t to u
+  return "OK"
 end run
 """
-
-IS_LOADING = """
+IS_LOADING = _LOOKUP + """
 on run argv
-  set tid to (item 1 of argv) as text
-  tell application "%(app)s"
-    repeat with w in windows
-      repeat with t in tabs of w
-        if ((id of t) as text) is tid then return (loading of t) as text
-      end repeat
-    end repeat
-  end tell
-  return "false"
+  set t to findTab((item 1 of argv) as integer)
+  if t is missing value then return "false"
+  tell application "%(app)s" to return (loading of t) as text
 end run
 """
 
@@ -182,8 +169,14 @@ class ChromeBrowser:
     async def _settle(self, extra: float = 0.4) -> None:
         """Wait for navigation/rendering to calm down."""
         tid = str(await self._tab())
+        # At most ~12 s in all, however slowly Chrome answers: on 2026-12-20 a LinkedIn page kept "loading" (ads,
+        # trackers) and this loop held one step for 290 s. A page that is still loading is read as it is.
+        deadline = asyncio.get_running_loop().time() + 12
         for _ in range(60):
-            if await self._osa(IS_LOADING, tid) != "true":
+            if asyncio.get_running_loop().time() > deadline:
+                log.info("page still loading after 12 s; reading it as it is")
+                break
+            if await self._osa(IS_LOADING, tid, timeout=6) != "true":
                 break
             await asyncio.sleep(0.25)
         await asyncio.sleep(extra)
@@ -256,6 +249,26 @@ class ChromeBrowser:
         await self._settle(0.3)
         return await self.read()
 
+    async def find(self, text: str) -> str:
+        # Many pages (LinkedIn profiles, feeds, shops) only build a section once it is scrolled to, so text that is
+        # not there yet may appear further down: look, scroll two screens, look again, until found or at the bottom.
+        stuck = 0
+        for _ in range(FIND_SCROLLS):
+            if await self._js(find_js(text)) == "OK":
+                await self._settle(0.3)
+                return await self.read()
+            before = await self._js(SCROLL_POS_JS)
+            await self._js(scroll_js("down", 2))
+            await asyncio.sleep(0.6)
+            if await self._js(SCROLL_POS_JS) == before:
+                stuck += 1                              # the bottom, or a page still drawing: give it one more look
+                if stuck >= 2:
+                    break
+                await asyncio.sleep(0.8)
+            else:
+                stuck = 0
+        raise LookupError(f"'{text}' is not on this page. Try a shorter or different word, or scroll.")
+
     async def back(self) -> str:
         await self._js("history.back(); 'OK'")
         await self._settle(0.8)
@@ -281,8 +294,8 @@ class ChromeBrowser:
     async def close_tab(self) -> None:
         """Close Prometheus's own tab (never any other)."""
         if self.tab_id:
-            await self._osa('on run argv\ntell application "%(app)s"\nrepeat with w in windows\nrepeat with t in tabs of w\n'
-                            'if ((id of t) as text) is (item 1 of argv as text) then close t\nend repeat\nend repeat\nend tell\nend run', str(self.tab_id))
+            await self._osa(_LOOKUP + '\non run argv\nset t to findTab((item 1 of argv) as integer)\n'
+                            'if t is not missing value then tell application "%(app)s" to close t\nend run', str(self.tab_id))
             self.tab_id = 0
 
     async def close(self) -> None:
