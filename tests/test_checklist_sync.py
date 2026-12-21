@@ -185,3 +185,26 @@ async def test_a_turn_that_ends_silently_after_a_failure_says_what_failed(tmp_pa
     async for ev in agent.stream_turn("Can you get me my profile on linkedin", publish_result=False):
         final = getattr(ev, "text", final)
     assert "Allow JavaScript from Apple Events" in final and "View" in final
+
+
+def test_the_adk_agent_yields_the_classes_the_voice_mode_checks_for():
+    """The Prometheus voice mode matches agent events with isinstance against voicectl.agents.runner's classes.
+    The ADK agent once defined its own copies, so the mode dropped every word: every answer was empty."""
+    import voicectl.agents.google_adk_agent as adk
+    import voicectl.agents.runner as runner
+    for name in ("TextStart", "TextDelta", "TextEnd", "Finished"):
+        assert getattr(adk, name) is getattr(runner, name), name
+
+
+@pytest.mark.asyncio
+async def test_chrome_setup_failure_gives_the_model_the_users_steps(tmp_path):
+    from voicectl.agents.chrome import JS_OFF_HELP
+
+    class Off(FakeBrowser):
+        async def goto(self, url):
+            raise RuntimeError(JS_OFF_HELP)
+
+    agent, _ = make_agent(tmp_path, Off())
+    out = await tool(agent, "browser_goto")("https://www.linkedin.com")
+    assert out.startswith("Failed:") and "View, then Developer" in out
+    assert "chrome_setup" not in out

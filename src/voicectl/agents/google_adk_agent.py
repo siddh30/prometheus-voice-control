@@ -39,25 +39,10 @@ from voicectl.core.memory import Memory
 log = logging.getLogger("voicectl.agents.google_adk")
 
 
-@dataclass
-class TextStart:
-    id: int
-
-
-@dataclass
-class TextDelta:
-    id: int
-    text: str
-
-
-@dataclass
-class TextEnd:
-    id: int
-
-
-@dataclass
-class Finished:
-    text: str
+# The SAME event classes the Claude runner yields: the Prometheus voice mode tells them apart with isinstance against
+# voicectl.agents.runner's classes. Separate copies here (same names, different classes) made the mode ignore every
+# word Qwen said, so every answer showed and spoke as empty.
+from voicectl.agents.runner import Finished, TextDelta, TextEnd, TextStart  # noqa: E402
 
 
 RISKY_WORDS = re.compile(
@@ -201,6 +186,10 @@ class PrometheusBrowserAgent:
         self._last_failure = (step_text, str(exc))
         self._consecutive_failures += 1
         self._step(step_text, "failed")
+        if "SETUP NEEDED" in str(exc):
+            # Chrome/macOS setup the user must do by hand. The Chrome backend's text asks the model to call
+            # chrome_setup, which this agent does not have, so hand the model the user's steps instead.
+            return f"Failed: {self._say_failure(step_text, str(exc))} Tell the user exactly this in one sentence. You cannot change this setting yourself, so do not offer to."
         return f"Failed: {exc}"
 
     # ---- checklist card ----
