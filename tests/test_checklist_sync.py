@@ -458,7 +458,7 @@ async def test_a_job_search_asks_for_what_only_the_user_knows_first(tmp_path):
     agent.memory.remember("dream_companies", "OpenAI")
     agent.memory.remember("career_goals", "lead an AI team")
     agent.memory.remember("resume_summary", "VP Applied AI")
-    assert agent._question_first("more jobs please") == ""
+    assert agent._question_first("more jobs please").startswith("Same as before?")   # confirmed, not re-asked
 
 
 @pytest.mark.asyncio
@@ -468,3 +468,17 @@ async def test_repeats_are_counted_across_the_request(tmp_path):
     await goto("https://a.example"); await goto("https://b.example")
     again = await goto("https://a.example")
     assert "already did exactly this" in again
+
+
+def test_saved_answers_are_confirmed_not_asked_again(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    agent.memory.remember("dream_companies", "OpenAI, Anthropic")
+    q = agent._question_first("find jobs for me")
+    assert q.startswith("From before, I have dream companies: OpenAI, Anthropic")
+    assert "career goals" in q and "resume" in q
+    agent._asked_skills.clear()
+    agent.memory.remember("career_goals", "lead an applied AI team")
+    agent.memory.remember("resume_summary", "VP Applied AI")
+    q = agent._question_first("find jobs for me")
+    assert q.startswith("Same as before?") and "lead an applied AI team" in q and "your resume" in q
+    assert agent._question_first("more jobs please") == ""                       # once per session

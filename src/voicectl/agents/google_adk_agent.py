@@ -254,17 +254,39 @@ class PrometheusBrowserAgent:
         return page
 
     def _question_first(self, text: str) -> str:
-        """The question to ask before starting, when a skill for this request needs facts the user has not given yet
-        (asked once per session per skill; "go ahead" then means go with what we have)."""
+        """What to ask before starting, when a skill for this request needs things only the user knows (jobs: dream
+        companies, career goals, a resume). Asked once per session per skill.
+        Nothing saved yet: the skill's own question. Some or all saved: show what is saved and ask whether it still
+        holds, so the user confirms or changes it instead of giving the same answers again."""
         facts = self.memory.facts()
-        have_resume = "resume_summary" in facts or any(d.kind == "resume" for d in self.documents.list())
+        resumes = sorted((d for d in self.documents.list() if d.kind == "resume"), key=lambda d: d.added)
         for k in site_skills.for_request(text, self.site_skills):
             if not k.ask or k.name in self._asked_skills:
                 continue
-            missing = [n for n in k.needs if not (have_resume if n == "resume" else facts.get(n))]
-            if missing:
-                self._asked_skills.add(k.name)
+            self._asked_skills.add(k.name)
+            known, missing = [], []
+            for need in k.needs:
+                if need == "resume":
+                    if resumes:
+                        known.append(f"your resume ({resumes[-1].title}, added "
+                                     f"{time.strftime('%-d %b', time.localtime(resumes[-1].added))})")
+                    elif facts.get("resume_summary"):
+                        known.append("your resume")
+                    else:
+                        missing.append("resume")
+                elif facts.get(need):
+                    known.append(f"{need.replace('_', ' ')}: {facts[need]}")
+                else:
+                    missing.append(need)
+            if not known:
                 return k.ask
+            have = "; ".join(known)
+            if not missing:
+                return (f"Same as before? I have {have}. Say \"yes\" to go ahead, or tell me what changed "
+                        f"(drop a new resume on the widget to replace it).")
+            ask_for = ", ".join("a resume (drop it on the widget)" if m == "resume" else m.replace("_", " ") for m in missing)
+            return (f"From before, I have {have}. Is that still right? And could you tell me {ask_for}? "
+                    f"Or say \"go ahead\" to use what I have.")
         return ""
 
     def _with_site_notes(self, page: str) -> str:

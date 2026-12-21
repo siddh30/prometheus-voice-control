@@ -38,10 +38,12 @@ struct StatusRow: View {
 struct CommonControls: View {
     @ObservedObject var model: OverlayModel
     var body: some View {
+        if !model.busy { UploadButton { model.pickDocuments?() } }      // not mid-recording: the row is full then
         TypeButton(on: model.typing) { model.typing.toggle() }
         NewChatButton { model.newConversation() }
         RefreshButton { model.refresh() }
         ClearButton(icon: "trash", armedText: "CLEAR ALL MEMORY?", help: "Clear everything I remember about you and our conversations (keeps what I learned about how to do things)") { model.startFresh() }
+        if model.isActive && !model.busy { CloseButton { model.dismiss() } }      // the card stays until you close it
     }
 }
 

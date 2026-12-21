@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum Phase: String {
@@ -199,11 +200,11 @@ final class OverlayModel: ObservableObject {
             ratingSaved = (data["saved"] as? Bool) ?? false
         case "notice":
             notice = (data["text"] as? String) ?? ""
-            scheduleClear(after: 3)
+            clearNotice(after: 6)              // only the notice goes; the rest of the card stays until you close it
         case "error":
             notice = (data["message"] as? String) ?? "Error"
             flashFor(.error)
-            scheduleClear(after: 5)
+            clearNotice(after: 8)
         case "plan":
             plan = (data["steps"] as? [String]) ?? []
         case "step":
@@ -277,14 +278,13 @@ final class OverlayModel: ObservableObject {
             if !continuous || phase == .idle || phase == .done { resetRun() }
             if phase != .listening { listenStart = Date() }        // keep the timer running if we were already listening
         } else { listenStart = nil }
-        let hadOutput = !transcript.isEmpty || !steps.isEmpty || !result.isEmpty
-        if s == .idle && hadOutput && notice.isEmpty && phase != .idle && phase != .listening {
-            phase = .done                       // hold a purple "result" state before fading to idle
+        let hadOutput = !transcript.isEmpty || !steps.isEmpty || !result.isEmpty || !checklist.isEmpty
+        if s == .idle && hadOutput && phase != .idle && phase != .listening {
+            phase = .done                       // the answer stays on screen until you close it (the X): no timer
             level = 0
-            scheduleClear(after: restSeconds)
         } else {
             phase = s
-            if s == .idle { level = 0; scheduleClear(after: restSeconds) }
+            if s == .idle { level = 0 }
         }
     }
 
@@ -321,6 +321,40 @@ final class OverlayModel: ObservableObject {
         phase = .idle; mode = nil; route = nil; level = 0; flash = nil; speaking = false; stalled = false; typing = false
         jobActive = false; jobText = ""; musicTitle = ""; needsPermission = false; listenStart = nil
         reconnect?()
+    }
+
+    /// The X: close the card now that you've read it. Work still running keeps going and reopens the card when it
+    /// has something new; Esc (or saying "stop") is what cancels it.
+    func dismiss() {
+        clearTask?.cancel(); noticeTask?.cancel()
+        resetRun()
+        if !busy { phase = .idle; level = 0 }
+    }
+
+    /// Files for Prometheus to read and keep: the paperclip opens a file picker (set by the app delegate).
+    var pickDocuments: (() -> Void)?
+
+    /// Copy text (a transcript, an answer) to the clipboard.
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        notice = "Copied"
+        clearNotice(after: 1.5)
+    }
+
+    var busy: Bool {
+        speaking || jobActive || approval != nil || [.listening, .transcribing, .handling, .thinking, .acting].contains(phase)
+    }
+
+    private var noticeTask: Task<Void, Never>?
+    private func clearNotice(after seconds: Double) {
+        noticeTask?.cancel()
+        let shown = notice
+        noticeTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, self.notice == shown else { return }
+            self.notice = ""
+        }
     }
 
     func respondApproval(_ ok: Bool) {

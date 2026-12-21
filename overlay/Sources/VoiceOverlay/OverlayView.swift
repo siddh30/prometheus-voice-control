@@ -59,6 +59,7 @@ struct OverlayView: View {
 
             if !model.transcript.isEmpty {
                 CaptionView(text: "“\(model.transcript)”", compact: model.expanded).transition(.opacity)
+                if !model.busy { CopyButton(text: model.transcript, model: model) }
             }
 
             if model.usesMic { VoiceHint(model: model) }
@@ -170,6 +171,7 @@ struct AgentPanel: View {
                 } else {
                     body.fixedSize(horizontal: false, vertical: true)
                 }
+                if !model.busy { HStack { Spacer(); CopyButton(text: model.visibleResult, model: model) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -239,6 +241,7 @@ struct CaptionView: View {
             .multilineTextAlignment(.center)
             .frame(width: 380)
             .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
     var body: some View {
         if compact && text.count > 90 && snapshotFlat {
@@ -430,5 +433,56 @@ struct FeedbackBar: View {
                 .onAppear { DispatchQueue.main.async { focused = true } }
             }
         }
+    }
+}
+
+
+/// A small round icon button, the same as the others in the pill.
+struct PillIcon: View {
+    let icon: String
+    let help: String
+    var tint: Color = .white.opacity(0.6)
+    let action: () -> Void
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(Color.white.opacity(0.08)))
+            .contentShape(Circle())
+            .onTapGesture(perform: action)
+            .help(help)
+    }
+}
+
+/// Give Prometheus a file (a resume, notes, a PDF, a photo of a page). You can also drop files on the card or the Dock icon.
+struct UploadButton: View {
+    let action: () -> Void
+    var body: some View {
+        PillIcon(icon: "paperclip", help: "Add a document (resume, notes, any file). You can also drag files onto this card or the Dock icon.", action: action)
+    }
+}
+
+/// Close the card once you have read it. Nothing is cancelled: Esc does that.
+struct CloseButton: View {
+    let action: () -> Void
+    var body: some View {
+        PillIcon(icon: "xmark", help: "Close this card (Esc cancels work in progress)", tint: .white.opacity(0.8), action: action)
+    }
+}
+
+/// Copy a transcript or an answer.
+struct CopyButton: View {
+    let text: String
+    @ObservedObject var model: OverlayModel
+    var body: some View {
+        Label("Copy", systemImage: "doc.on.doc")
+            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.55))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .contentShape(Capsule())
+            .onTapGesture { model.copy(text) }
+            .help("Copy to the clipboard")
     }
 }
