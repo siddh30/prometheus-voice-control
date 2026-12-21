@@ -116,7 +116,9 @@ tests in `tests/test_checklist_sync.py` (all 5 fail on the old code):
 - The plan tool no longer publishes `state idle` (1d); only `stream_turn` goes idle at the end.
 - 1c: if the last event has no text, `final` falls back to the last text the model said this turn. If there is none, it
   falls back to "I stopped on <page>". It logs the parts of the empty final event, so the real cause can be confirmed from
-  daemon.log. **Still yours:** why Qwen's last message is empty (check that log line on the next failing run).
+  daemon.log. **Root cause found and fixed (a3187cf):** `google_adk_agent.py` defined its own `TextStart`/`TextDelta`/
+  `TextEnd`/`Finished`, and the Prometheus voice mode matches against `voicectl.agents.runner`'s classes, so every Qwen
+  answer was dropped (nothing spoken, result `''`). It now imports the runner's classes; a test pins that.
 - Card labels: "Go to simplyrecipes.com" (site, not full URL, also for plan items) and "Click JUMP TO RECIPE button"
   (a leading "Click on the" from the model is dropped). The widget has a new `failed` status (red cross).
 - **Still yours from 1e:** point 3, planner targets must be visible text, not a name attribute like `q`. Also 1b (clicks on
