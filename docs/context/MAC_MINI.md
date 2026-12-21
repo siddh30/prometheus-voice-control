@@ -30,7 +30,9 @@ Measured on the Air on the home Wi-Fi: LAN and Tailscale routes take the same ti
    (`launchctl bootout gui/$(id -u)/com.siddharth.prometheusswarm.worker`). Then move the apps, their
    `~/Library/Application Support/{PrometheusSwarm,PrometheusTV,Gstrl}` folders and that LaunchAgent plist to the Trash.
    Keep Voice Control, Spark Launcher and Hermes.app. Ask the user before trashing anything.
-5. Next deploy (`scripts/deploy.sh`) will find the tunnel already listening and leave it alone.
+5. `deploy.sh` now runs `playwright install chromium` with the release's Python after each release (a no-op when the
+   mini already has it). The Air was missing it, which is why agent mode opened Google on the mini but not on the Air.
+6. Next deploy (`scripts/deploy.sh`) will find the tunnel already listening and leave it alone.
 
 ## 3. Test state
 `tests/` (what `deploy.sh` runs): 362 passed, 6 skipped, three runs in a row on the Air.

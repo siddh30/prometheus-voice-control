@@ -103,6 +103,10 @@ case "${1:-deploy}" in
     elif [ $rc -ne 0 ]; then
       exit $rc
     fi
+    # browser.backend=playwright needs Playwright's own Chromium, matching the release's Playwright version. Without it
+    # every browser step fails ("Executable doesn't exist ... ms-playwright"). Does nothing when already downloaded.
+    "$BASE/current/.venv/bin/python" -m playwright install chromium > /dev/null || fail "could not download Playwright's Chromium"
+    ok "Playwright Chromium present"
     open "$APP"
     echo
     echo "Voice Control is open. Allow Accessibility / Input Monitoring if asked, then test: dictation, Ctrl+F10 (agent), approval Deny/Approve, Esc mid-turn."

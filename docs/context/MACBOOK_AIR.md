@@ -62,6 +62,10 @@ not text on the page. That is agent logic and belongs to Hermes: see `docs/herme
 - Python: the dev `.venv` was 3.15 (no `onnxruntime` wheel) while `release.sh` builds on 3.14. Added `.python-version`
   (3.14) and rebuilt `.venv`. `tests/` pass (362); the `test_maintenance` timing failure that blocked `deploy.sh` is fixed
   (see `MAC_MINI.md` section 3).
+- Agent mode did nothing on the Air while it opened Google on the mini. Cause: Playwright's Chromium was never downloaded
+  on the Air (`~/Library/Caches/ms-playwright` missing), so the first browser step failed and the turn ended with an
+  empty answer and no error shown. Installed it with the release's own Playwright (1.63.0); `deploy.sh` now does this
+  after every release.
 
 **Still to do on the Air:** the signing certificate "Voice Control Local Signing" does not exist yet (run
 `scripts/setup_signing.sh`, one password prompt), and the live app still runs the 2026-11-01 release from the old branch,
