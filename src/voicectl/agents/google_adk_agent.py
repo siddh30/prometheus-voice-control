@@ -80,6 +80,11 @@ class PrometheusBrowserAgent:
     # to the event limit.
     MAX_CONSECUTIVE_FAILURES = 3
 
+    # A plan longer than this is over-planning (hand-off item 3: a "go to a
+    # site" request produced a 14-step card with Checkout and delivery-address
+    # steps). The cap is announced to the user, never silent (A6).
+    MAX_PLAN_STEPS = 8
+
     def __init__(
         self,
         config: Config,
@@ -578,6 +583,16 @@ Return a JSON object with:
   ]
 }}
 
+RULES for "target" — the element to click or type into:
+- Use the element's VISIBLE TEXT exactly as it appears in the page's ELEMENTS list: its label, placeholder or button text (for example "Search", "Jobs", "Sign in").
+- NEVER use a name attribute, an id or a CSS selector. "q", "#searchInput" and "input[name=q]" are never valid targets and will fail the step.
+- If you cannot know the visible text, do not guess: plan a "read" step instead.
+
+RULES for scope:
+- Plan ONLY the steps the user asked for. A request to "go to a site" or "find recipes" never includes checkout, add-to-cart, payment or delivery-address steps.
+- An ordering or purchase plan stops at the first step that needs the user's approval: that step is the LAST step. Never plan confirmation, payment or address steps after it.
+- At most 8 steps. If the task needs more, plan the first phase only.
+
 RULES for "expect" — it is checked as an EXACT, case-insensitive SUBSTRING of the page text:
 - Use ONE OR TWO WORDS that literally appear on the page. For goto, the site name (e.g. "Google").
 - NEVER describe the page. A sentence like "Google search page with a search bar" never appears verbatim on a page and will fail the step.
@@ -627,6 +642,17 @@ Only return the JSON, no explanation."""
                 submit=step_data.get("submit", False),
                 optional=step_data.get("optional", False),
             )
+        # Over-planning guard (hand-off item 3): a 14-step card for "go to a
+        # site" is never what the user asked for. Keep the first phase, and
+        # say so instead of truncating silently.
+        if len(plan.steps) > self.MAX_PLAN_STEPS:
+            log.warning("Model planned %d steps for %r; capping at %d",
+                        len(plan.steps), goal, self.MAX_PLAN_STEPS)
+            plan.steps = plan.steps[:self.MAX_PLAN_STEPS]
+            self.bus.publish(
+                "notice",
+                text=f"That task needed more steps than I planned, so I'll do "
+                     f"the first {self.MAX_PLAN_STEPS} and check back with you.")
         return plan
 
     def _emit_checklist(self, plan: Plan) -> None:
