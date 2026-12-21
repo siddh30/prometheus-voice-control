@@ -88,6 +88,24 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
 - In the same run, the plan tool failed at "Click 'Google Search'" and published `state idle` (20:01:03), while the agent
   went on for another 48 s. The widget shows idle during real work. Only `stream_turn` should go idle at the end.
 
+### 1e. The checklist freezes when the plan fails and the agent carries on without it (Air, release v4)
+- **Symptom (user report, daemon.log 20:14:30 to 20:15:07):** the checklist card shows the plan's steps ("Type 'best pizza
+  recipe' into 'q'" skipped, "Click 'Google Search'", "Scroll down", "Click 'recipe link'" still pending) while the
+  browser is on Bing, then Simply Recipes, then Taste of Home. The card never changes after 20:14:36.
+- **Cause:** the checklist only comes from the `plan` tool (`_emit_checklist`, and `update_checklist_status` inside
+  `plan`). The plan failed at step 2 (`Element 'q' not found`: the planner used the input's name attribute as its target,
+  but the executor matches visible labels). The model then went on with `browser_goto`/`browser_click`/`browser_scroll`
+  directly. Those tools publish `step` events but never touch `self.checklist`, so the card stays on the dead plan.
+- **Needed:**
+  1. When a plan stops early, mark its remaining items `skipped` (or replace the card) so it does not look like work in
+     progress.
+  2. While the model works with the direct tools, keep the card in sync: append each tool step as an item
+     (`in_progress` then `done`/`failed`), or rebuild the plan from the page the model is on.
+  3. Planner targets must be visible text (a label, placeholder or button text), not a name attribute like `q`. Or the
+     executor should also match `name`/`placeholder`/`aria-label`.
+  4. A test that the card never shows `pending` items from a plan that has stopped.
+- Same run: the answer was empty again (`result {'text': ''}` at 20:15:07, see 1c). The Edge voice error is gone (v4 has edge-tts 7.4.2).
+
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.
 Once item 1 is fixed, give the user a short script of requests to try (search, open a result, a request that needs approval)
