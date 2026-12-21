@@ -121,10 +121,11 @@ tests in `tests/test_checklist_sync.py` (all 5 fail on the old code):
   answer was dropped (nothing spoken, result `''`). It now imports the runner's classes; a test pins that.
 - Card labels: "Go to simplyrecipes.com" (site, not full URL, also for plan items) and "Click JUMP TO RECIPE button"
   (a leading "Click on the" from the model is dropped). The widget has a new `failed` status (red cross).
-- **Still yours from 1e:** point 3, planner targets must be visible text, not a name attribute like `q`. Also 1b (clicks on
-  re-rendering pages).
+- **Still yours from 1e:** ~~point 3, planner targets must be visible text, not a name attribute like `q`~~
+  **FIXED in f0d63c2** (the `_generate_plan` prompt now demands visible-text targets and forbids name attributes,
+  ids and CSS selectors; `tests/test_plan_scope.py`). Also 1b (clicks on re-rendering pages) — done by Claude in 710adda.
 
-### 1f. Results: answers become a sticky note on screen (Claude builds the note; Hermes shapes what goes in it)
+### 1f. Results: answers become a sticky note on screen (Claude builds the note; Hermes shapes what goes in it) — agent side FIXED in 4ada8bd
 Evidence: "find relevant roles for me based on my LinkedIn profile" (Air, release v9, daemon.log 21:31:17 to 21:33:56).
 It worked: Qwen opened the user's LinkedIn (their own Chrome, signed in), searched Jobs and answered with 13 roles. But:
 - The answer took about 2 minutes after the last step, because a 13-item Markdown list was generated and then read aloud.
@@ -162,6 +163,11 @@ never a second one.
    results are in Seattle."). This one would have caught the location filter.
 5. Tests: `finish` publishes one `note` event with the expected Markdown; the final text is the summary; a task with a
    failed step it gave up on lists it under "Not done".
+- **Done in 4ada8bd (Spark-side, `passed on the Mac` pending):** the `finish` tool, the `note_published` hook the voice mode
+  already reads (`modes/prometheus.py`), the per-turn reset, and the summary-as-final-text/spoken logic are all in
+  `google_adk_agent.py`; `prompts/qwen_agent_prompt.txt` tells the model when and how to call it. `tests/test_finish_tool.py`
+  (7 tests) drives the real tool and the real `stream_turn`. The approval gate and RISKY_WORDS are untouched. The note
+  widget and the `note` event were already built by Claude (93fe46d); this only wires the agent into them.
 
 ### 1g. Done by Claude on 2026-12-20 (do not redo; review welcome). Works on any site, nothing site-specific in code
 - **1b fixed (`agents/browser.py`, `agents/chrome.py`):** `READ_JS` keeps a description of each numbered element in
@@ -183,18 +189,23 @@ never a second one.
 - `modes/prometheus.py`: `tidy_answer()` splits headings/lists glued to a sentence; `spoken_summary()` drops "Let me...".
 - Verified live in the user's Chrome with Qwen: LinkedIn jobs (49 s, links, no click failures), a pizza recipe across 3
   sites (74 s, "Jump to recipe" clicks that always failed now work), GitHub repos (10 s). Checklist ticked live in all.
-- **Still yours:** 1f's `finish` tool (structured note), and answer quality (the GitHub run missed Django/FastAPI because
-  of the search it chose).
+- **Still yours:** ~~1f's `finish` tool (structured note)~~ — done in 4ada8bd (see 1f above). Answer quality (the GitHub
+  run missed Django/FastAPI because of the search it chose) is still open; it needs evaluation runs, not a code fix.
 
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.
 Once item 1 is fixed, give the user a short script of requests to try (search, open a result, a request that needs approval)
 and the exact log lines to send back (`scripts/export_context.sh`).
 
-### 3. Checklist shows steps the agent never meant to take
+### 3. Checklist shows steps the agent never meant to take (FIXED in f0d63c2, Spark-side)
 The 14-step card included "Checkout", "Add to Cart" and "Type user's delivery address" for a request that only said to go to
 a site. Plans for ordering should stop at the approval step; check how `require_approval` and the plan tool interact
 (`tests/` has strict-xfail specs for the plan tool).
+- **Done in f0d63c2:** the `_generate_plan` prompt now plans only what the user asked, stops ordering plans at the approval
+  step, and caps plans at 8 steps (truncation is announced via a `notice` event, never silent). The approval gate and
+  `_verify` semantics are untouched. No xfail markers were found in `tests/` — the strict-xfail specs this item mentioned
+  do not exist in the repo; `tests/test_plan_scope.py` is the contract now. The plan tool itself is opt-in since 710adda
+  (`agent.adk.plan_tool: true`), so the default path no longer builds rigid step cards at all.
 
 ## How to get evidence from the Mac
 Ask the user to run `scripts/export_context.sh` (prints and copies release, config keys, health and the log tail) and to
