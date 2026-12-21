@@ -113,6 +113,7 @@ class PrometheusBrowserAgent:
         self.plan_summary = ""
         self._in_plan = False
         self._card_task = ""
+        self._last_failure: tuple[str, str] | None = None
         self.played_media = False
         self._block_ids = 0
         self.risk = JevRisk(config.get("agent.risk.threshold", 0.6)) if JevRisk.available() and config.get("agent.risk.enabled", True) else None
@@ -197,6 +198,7 @@ class PrometheusBrowserAgent:
         """
         log.warning("Step failed: %s: %s", step_text, exc)
         self.last_step = step_text
+        self._last_failure = (step_text, str(exc))
         self._consecutive_failures += 1
         self._step(step_text, "failed")
         return f"Failed: {exc}"
@@ -263,6 +265,18 @@ class PrometheusBrowserAgent:
                 changed = True
         if changed:
             self._publish_checklist()
+
+    @staticmethod
+    def _say_failure(step_text: str, error: str) -> str:
+        """A failed step in words for the user (the tool error itself is written for the model)."""
+        if "Allow JavaScript from Apple Events" in error:
+            return ("Chrome needs one setting first: in Chrome, open View, then Developer, and turn on "
+                    "'Allow JavaScript from Apple Events'. Then ask me again.")
+        if "Privacy & Security > Automation" in error:
+            return ("macOS hasn't let me control Chrome yet: in System Settings, Privacy & Security, Automation, "
+                    "switch on Google Chrome under Voice Control. Then ask me again.")
+        what = PrometheusBrowserAgent._card_label(step_text) or step_text
+        return f"I couldn't {what[0].lower() + what[1:]}: {error.split(';')[0].rstrip('.')}."
 
     def _failure_cap_reached(self) -> bool:
         """True when browser actions have failed too many times in a row."""
@@ -820,6 +834,7 @@ Only return the JSON, no explanation."""
             self.plan_summary = ""
             self._card_task = text
         self._in_plan = False
+        self._last_failure = None
         
         # Clear approval memory for new turn
         self._denied_actions.clear()
@@ -912,8 +927,18 @@ Only return the JSON, no explanation."""
                         if any(t.strip() for t in texts):
                             final = "".join(texts)
                             break
+                if not final.strip() and self._last_failure:
+                    final = self._say_failure(*self._last_failure)
                 if not final.strip() and self.browser.last_url:
                     final = f"I stopped on {self.browser.last_title or self.browser.last_url}."
+            if not final.strip():
+                # Still nothing to say: log what the turn produced (WARNING so it always reaches daemon.log).
+                log.warning("turn ended with no answer: %d event(s), last parts %s, errors %s", len(events),
+                            [("text" if p.text else "call" if p.function_call else "resp" if p.function_response else "other")
+                             for p in ((events[-1].content.parts if events and events[-1].content else None) or [])],
+                            [e.error_message for e in events if getattr(e, "error_message", None)])
+                final = self._say_failure(*self._last_failure) if self._last_failure else \
+                    "Sorry, I didn't get an answer from the model that time. Please ask again."
 
             # Strip any leaked reasoning text
             final = self._strip_reasoning(final)

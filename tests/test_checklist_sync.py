@@ -158,3 +158,30 @@ async def test_a_short_follow_up_keeps_the_card_and_its_title(tmp_path):
     assert [i["text"] for i in last_card(events)] == ["Go to google.com", "Scroll down"]
     await turn("Now find me a pasta recipe instead", [("browser_goto", "https://www.bing.com")])
     assert [i["text"] for i in last_card(events)] == ["Go to bing.com"]                    # a new request: fresh card
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_ends_silently_after_a_failure_says_what_failed(tmp_path):
+    """Seen on the Air: Chrome's Apple Events setting was off, goto failed, and the turn ended with no answer."""
+    from voicectl.agents.chrome import JS_OFF_HELP
+
+    class Off(FakeBrowser):
+        async def goto(self, url):
+            raise RuntimeError(JS_OFF_HELP)
+
+    agent, events = make_agent(tmp_path, Off())
+
+    class Runner:
+        async def run_async(self, **kw):
+            await tool(agent, "browser_goto")("https://www.linkedin.com")
+            yield _event(call=True)
+            yield _event("")                      # the model said nothing after the failure
+
+    async def ensure():
+        return Runner(), "s1"
+
+    agent._ensure_session = ensure
+    final = ""
+    async for ev in agent.stream_turn("Can you get me my profile on linkedin", publish_result=False):
+        final = getattr(ev, "text", final)
+    assert "Allow JavaScript from Apple Events" in final and "View" in final
