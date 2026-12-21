@@ -132,3 +132,29 @@ async def test_empty_last_message_falls_back_to_the_last_thing_said(tmp_path):
     async for ev in agent.stream_turn("pizza recipe", publish_result=False):
         final = getattr(ev, "text", final)
     assert final == said
+
+
+@pytest.mark.asyncio
+async def test_a_short_follow_up_keeps_the_card_and_its_title(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+
+    class Runner:
+        def __init__(self, steps): self.steps = steps
+        async def run_async(self, **kw):
+            for name, arg in self.steps:
+                await tool(agent, name)(arg)
+            yield _event("ok")
+
+    async def turn(text, steps):
+        async def ensure(): return Runner(steps), "s1"
+        agent._ensure_session = ensure
+        async for _ in agent.stream_turn(text, publish_result=False):
+            pass
+
+    await turn("Can you get me pizza from google?", [("browser_goto", "https://www.google.com")])
+    await turn("yes", [("browser_scroll", "down")])
+    summaries = [d["summary"] for t, d in events if t == "checklist"]
+    assert summaries[-1] == "Working on: Can you get me pizza from google?"
+    assert [i["text"] for i in last_card(events)] == ["Go to google.com", "Scroll down"]
+    await turn("Now find me a pasta recipe instead", [("browser_goto", "https://www.bing.com")])
+    assert [i["text"] for i in last_card(events)] == ["Go to bing.com"]                    # a new request: fresh card

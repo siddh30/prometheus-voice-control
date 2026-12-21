@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploy the working copy to the live Voice Control app (agent.backend=adk, browser.backend=playwright).
+# Deploy the working copy to the live Voice Control app (agent.backend=adk; browser.backend kept if set, else playwright).
 #
 #   scripts/deploy.sh             the whole thing, end to end:
 #                                 signing certificate (create/trust if needed) -> model server + tunnel if needed
@@ -93,8 +93,11 @@ case "${1:-deploy}" in
     fi
     cp "$CFG" "$CFG.bak"
     set_key "$CFG" agent backend adk
-    set_key "$CFG" browser backend playwright
-    echo "config: agent.backend=adk, browser.backend=playwright  (previous file: $CFG.bak)"
+    # Keep a browser the user chose (chrome = their own Chrome via AppleScript, devtools = chrome-devtools-mcp);
+    # only fall back to playwright when nothing is set. Google shows Playwright's Chromium a robot check.
+    BROWSER=$(awk '/^browser:/{b=1;next} b&&/^[^ #]/{b=0} b&&/^  backend:/{print $2; exit}' "$CFG")
+    case "$BROWSER" in chrome|devtools|playwright) ;; *) BROWSER=playwright; set_key "$CFG" browser backend playwright ;; esac
+    echo "config: agent.backend=adk, browser.backend=$BROWSER  (previous file: $CFG.bak)"
     rc=0; "$SRC/scripts/release.sh" "deploy.sh" || rc=$?
     if [ $rc -eq 3 ]; then                    # release.sh exits 3 when the app is running: it was reopened meanwhile
       echo "the app was reopened during the deploy; quitting it again and retrying once"

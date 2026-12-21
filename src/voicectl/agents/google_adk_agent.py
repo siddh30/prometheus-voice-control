@@ -112,6 +112,7 @@ class PrometheusBrowserAgent:
         self.complexity = ""
         self.plan_summary = ""
         self._in_plan = False
+        self._card_task = ""
         self.played_media = False
         self._block_ids = 0
         self.risk = JevRisk(config.get("agent.risk.threshold", 0.6)) if JevRisk.available() and config.get("agent.risk.enabled", True) else None
@@ -228,7 +229,7 @@ class PrometheusBrowserAgent:
     def _publish_checklist(self) -> None:
         # Snapshot copies: the bus keeps data by reference and items change in place.
         self.bus.publish("checklist", items=[dict(i) for i in self.checklist],
-                         summary=self.plan_summary or (f"Working on: {self.task}" if self.task else ""))
+                         summary=self.plan_summary or (f"Working on: {self._card_task or self.task}" if (self._card_task or self.task) else ""))
 
     def _step(self, step_text: str, status: str) -> None:
         """Publish a direct tool step (in_progress | done | failed) and mirror it on the checklist card.
@@ -812,9 +813,12 @@ Only return the JSON, no explanation."""
         self.task = text
         self.complexity = complexity
         
-        # A fresh card per request: the previous request's plan or steps must not linger.
-        self.checklist = []
-        self.plan_summary = ""
+        # A fresh card per request: the previous request's plan or steps must not linger. A short follow-up
+        # ("yes", "go ahead", "the second one") continues the same request, so it keeps the card and its title.
+        if len(text.split()) > 3 or not self._card_task:
+            self.checklist = []
+            self.plan_summary = ""
+            self._card_task = text
         self._in_plan = False
         
         # Clear approval memory for new turn
