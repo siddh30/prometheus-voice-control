@@ -66,7 +66,7 @@ struct OverlayView: View {
 
             // Agent mode: a file can be added at any point, also while it listens or works (the bar's paperclip is
             // hidden then, the row is full). The agent sees it from its next step on.
-            if model.conversational && model.busy {
+            if model.mode == "prometheus" && model.busy {
                 Label("Add a file", systemImage: "paperclip")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))

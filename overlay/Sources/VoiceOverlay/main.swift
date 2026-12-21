@@ -4,6 +4,13 @@ import Combine
 import Combine
 
 /// Borderless, non-activating panel so the overlay never steals focus from the app you are typing into.
+/// The widget never becomes the active window (it must not steal typing from your app), so without this the first click
+/// on it after using another app (e.g. right after a dictation was typed there) only "focuses" it and the button under
+/// the pointer does nothing. Accept that first click as a real click. (Dragging by the background still moves it.)
+final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class OverlayPanel: NSPanel {
     /// Never key (so it can't steal typing from the app you're in), except while you are typing a message to Prometheus.
     var allowKey = false
@@ -66,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        let hosting = NSHostingView(rootView: OverlayView(model: model, onSize: { [weak self] size in
+        let hosting = ClickThroughHostingView(rootView: OverlayView(model: model, onSize: { [weak self] size in
             DispatchQueue.main.async { self?.place(size: size) }
         }, onCardHeight: { [weak self] h in
             DispatchQueue.main.async { self?.cardHeight = h; self?.publishCard() }

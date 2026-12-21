@@ -38,7 +38,8 @@ struct StatusRow: View {
 struct CommonControls: View {
     @ObservedObject var model: OverlayModel
     var body: some View {
-        if !model.busy { UploadButton { model.pickDocuments?() } }      // not mid-recording: the row is full then
+        // Documents are for the agent (Ctrl+F10): not in dictation. Mid-recording the card offers "Add a file" instead.
+        if model.mode == "prometheus" && !model.busy { UploadButton { model.pickDocuments?() } }
         TypeButton(on: model.typing) { model.typing.toggle() }
         NewChatButton { model.newConversation() }
         RefreshButton { model.refresh() }
