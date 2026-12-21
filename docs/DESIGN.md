@@ -187,6 +187,7 @@ widget handles. (`?` marks an optional field, which may also be empty.)
 | `step` | `text`, `done`?, `failed`? | One thing the agent is doing or has done (done / failed). |
 | `checklist` | `items`, `summary`?, `level`? | The progress report: items with pending / in_progress / done / skipped. |
 | `result` | `text` | The reply text. Hidden when it only restates the checklist. |
+| `note` | `markdown`, `title`? | A long or list-shaped answer, shown as a sticky note window (pin, copy, save to `~/Documents/Prometheus`). The voice stops where the list starts; `result` keeps the spoken summary. |
 | `speech_text` | `text` | The words of a reply as they are spoken (live captions). |
 | `approval` | `text` | The agent is asking permission (money, sending, deleting). |
 | `job` | `active`, `text`? | A task is running in the background while you keep talking. |

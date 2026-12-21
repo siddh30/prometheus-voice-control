@@ -55,6 +55,7 @@ final class OverlayModel: ObservableObject {
     @Published var plan: [String] = []
     @Published var steps: [Step] = []
     @Published var result: String = ""
+    @Published var note: NoteData? = nil      // a long / list-shaped answer: shown as a sticky note window
     @Published var connected = false { didSet { if connected && !oldValue { sendInputMode() } } }     // a restarted daemon is told the mode again
     @Published var stalled = false            // connected, but the daemon has said nothing for a while
     @Published var flash: Palette? = nil      // brief "done" / error tint
@@ -215,6 +216,10 @@ final class OverlayModel: ObservableObject {
             if speaking { break }                       // the caption is being revealed word by word as it is spoken; don't flash the whole text
             result = (data["text"] as? String) ?? ""
             flashFor(.done)
+        case "note":
+            if let md = data["markdown"] as? String, !md.isEmpty {
+                note = NoteData(title: (data["title"] as? String) ?? "", markdown: md)
+            }
         case "approval":
             approval = (data["text"] as? String) ?? "Approve this action?"
             phase = .awaiting_approval

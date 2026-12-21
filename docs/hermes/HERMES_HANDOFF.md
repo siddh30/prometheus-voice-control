@@ -139,6 +139,14 @@ event `{title, markdown}`; the widget renders headings, lists, bold and `[links]
 with Copy, Save (Markdown to `~/Documents/Prometheus/`) and Pin. Until your part lands, the voice mode turns any long or
 list-shaped final answer into a note automatically and speaks only the opening sentences.
 
+**Built by Claude (commit after 2b44f74):** `overlay/Sources/VoiceOverlay/Notes.swift` (note window, Markdown subset:
+headings, `-`/`1.` lists with indentation, bold/italic/code, `[links](url)`, `|` tables, `---`), the `note` event in
+`api/events.py` and DESIGN.md, and in `modes/prometheus.py`: `note_for()` (3+ list/heading lines or over 700 chars),
+`spoken_summary()`, and `_Voice` stopping speech at the first list/heading line, then saying "I've put the details on a
+note." Tests: `tests/test_note.py`. **Hook for your `finish` tool:** set `self.note_published = True` when it publishes a
+`note` (reset it to False at the start of `stream_turn`); the voice mode then skips its automatic note so there is
+never a second one.
+
 **Yours, in `prompts/agent_prompt.txt` and `google_adk_agent.py`:**
 1. A `finish(summary: str, title: str = "", details_markdown: str = "", not_done: str = "")` tool the model calls once at
    the end of a task with results. It publishes `bus.publish("note", title=..., markdown=details_markdown +

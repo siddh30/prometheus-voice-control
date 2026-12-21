@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var badgeWatch: AnyCancellable?
     var typingWatch: AnyCancellable?
     var bag = Set<AnyCancellable>()
+    let notes = NoteWindows()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         supervisor = DaemonSupervisor()
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         loadAnchor()
         place(size: CGSize(width: OverlayView.windowWidth, height: OverlayView.windowHeight))   // the OverlayView's fixed frame
         panel.orderFrontRegardless()
+        model.$note.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] n in self?.notes.show(n) }.store(in: &bag)
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)

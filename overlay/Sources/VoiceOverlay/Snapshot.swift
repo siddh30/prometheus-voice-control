@@ -19,6 +19,34 @@ func renderSnapshots(to dir: String) {
         try? png.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         print("wrote \(name).png")
     }
+    do {                                                          // the sticky note for a long, list-shaped answer
+        let md = """
+        Found 13 VP-level AI roles in New York. The best fits are below.
+
+        ## Agentic AI
+        1. [AI Enabled Modernization - Agentic Software Engineer - VP](https://www.linkedin.com/jobs/view/1) **Goldman Sachs**, New York
+        2. [Global Head of Agentic Engineering](https://www.linkedin.com/jobs/view/2) **S&P Global**, New York, on-site. *Posted 15 hours ago*
+
+        ## AI/ML leadership in financial services
+        - [Applied AI/ML Lead - VP](https://www.linkedin.com/jobs/view/3) **JPMorganChase**, Jersey City, $171K-$260K
+          - Fits: led agentic systems in wealth management
+        - [Senior VP, AI Strategy Lead](https://www.linkedin.com/jobs/view/4) **BNY**, New York
+
+        | Role | Company | Pay |
+        |---|---|---|
+        | AI Engineer - VP | Morgan Stanley | $180K-$240K |
+
+        ## Not done
+        Couldn't set the location filter to New York; a few results may be in other cities.
+        """
+        let st = NoteState(NoteData(title: "Relevant roles from my LinkedIn profile", markdown: md))
+        st.pinned = true
+        let r = ImageRenderer(content: NoteView(state: st).frame(width: 400, height: 560).padding(20).background(Color(red: 0.13, green: 0.14, blue: 0.14)))
+        r.scale = 2
+        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: "\(dir)/30_note.png")); print("wrote 30_note.png")
+        }
+    }
     shot("1_idle") { $0.phase = .idle }
     shot("1d_typing") { $0.phase = .idle; $0.typing = true }
     shot("1c_connecting") { $0.connected = false }

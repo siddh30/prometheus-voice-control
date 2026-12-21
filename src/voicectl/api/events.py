@@ -16,6 +16,7 @@ EVENTS: dict[str, dict[str, tuple[Any, bool]]] = {
     "step":        {"text": (str, True), "done": (bool, False), "failed": (bool, False)},
     "checklist":   {"items": (list, True), "summary": (str, False), "level": ((str, int), False)},
     "result":      {"text": (str, True)},
+    "note":        {"markdown": (str, True), "title": (str, False)},          # a long or list-shaped answer, shown as a sticky note
     "speech_text": {"text": (str, True)},                                      # the words of a reply, as they are spoken
     "approval":    {"text": (str, True)},
     "job":         {"active": (bool, True), "text": (str, False)},

@@ -63,6 +63,27 @@ class _Block:
             yield item
 
 
+DETAIL_LINE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d{1,2}[.)]\s|\|)")
+
+
+def note_for(answer: str) -> bool:
+    """A long or list-shaped answer is a note to read, not a reply to listen to."""
+    detail_lines = sum(1 for line in answer.splitlines() if DETAIL_LINE.match(line))
+    return detail_lines >= 3 or len(answer) > 700
+
+
+def spoken_summary(answer: str) -> str:
+    """The opening of the answer, up to the first list / heading line (what the voice said), trimmed to 2 sentences."""
+    head = []
+    for line in answer.splitlines():
+        if DETAIL_LINE.match(line):
+            break
+        head.append(line)
+    text = re.sub(r"[*_`#]+", "", " ".join(head)).strip()
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    return " ".join(parts[:2]).strip()
+
+
 class _Voice:
     """Speaks the agent's words in order, as they stream in, while tools keep running in parallel. That is what makes
     Prometheus narrate a task ("Opening YouTube... found it...") instead of going quiet until the end."""
@@ -75,6 +96,10 @@ class _Voice:
         self.text: dict[int, list[str]] = {}
         self.recent: list[str] = []                    # what was just said this turn, so a status is never said twice
         self.worker = asyncio.create_task(self._work()) if self.enabled else None
+        # Lists, headings and tables are for reading, not listening: once the answer turns into one, the voice stops
+        # and the full answer goes on a sticky note. _line holds the start of a line until we know what it is.
+        self.details = False
+        self._line: str | None = ""
 
     def is_repeat(self, sentence: str) -> bool:
         """"Playing it now." said before the tool call and again after it is one status, not two."""
@@ -99,20 +124,50 @@ class _Voice:
         if self.enabled:
             self.queue.put_nowait(self.blocks[bid])
 
+    def _speakable(self, text: str) -> str:
+        """The part of a streamed chunk to say aloud: everything before the first list / heading / table line."""
+        if self.details:
+            return ""
+        out: list[str] = []
+        for ch in text:
+            if self._line is not None:                 # deciding what a new line is
+                self._line += ch
+                if ch == "\n" or len(self._line.strip()) >= 3:
+                    if DETAIL_LINE.match(self._line):
+                        self.details = True
+                        self._line = None
+                        return "".join(out)
+                    out.append(self._line)
+                    self._line = "" if ch == "\n" else None   # an empty line: the next line is undecided too
+                continue
+            out.append(ch)
+            if ch == "\n":
+                self._line = ""
+        return "".join(out)
+
     def delta(self, bid: int, text: str) -> None:
         text = strip_emoji(text)
         self.text[bid].append(text)
         if self.enabled:
-            self.blocks[bid].feed(text)
+            if spoken := self._speakable(text):
+                self.blocks[bid].feed(spoken)
         else:                                          # no voice: just show the words as they arrive
             self.ctx.bus.publish("result", text="".join("".join(t) for t in self.text.values()))
 
     def end(self, bid: int) -> None:
         if self.enabled:
+            if self._line and not self.details and not DETAIL_LINE.match(self._line):
+                self.blocks[bid].feed(self._line)      # a short last line that never reached 3 characters
+            self._line = None if self.details else ""
             self.blocks[bid].close()
 
-    async def drain(self) -> None:
+    async def drain(self, note: bool = False) -> None:
         if self.worker:
+            if note:                                   # say once where the rest went
+                b = _Block()
+                self.queue.put_nowait(b)
+                b.feed("I've put the details on a note.")
+                b.close()
             self.queue.put_nowait(None)
             await self.worker
 
@@ -469,7 +524,8 @@ class PrometheusMode(ConversationMode):
                     voice.end(ev.id)
                 elif isinstance(ev, Finished):
                     final = ev.text
-            await voice.drain()
+            note = bool(final) and note_for(final) and not getattr(runner, "note_published", False)
+            await voice.drain(note=note and voice.details)
         except asyncio.CancelledError:                 # talked over, key pressed, or conversation ended
             voice.cancel()
             await asyncio.shield(runner.interrupt())
@@ -477,6 +533,13 @@ class PrometheusMode(ConversationMode):
         except BaseException:
             voice.cancel()
             raise
-        self.ctx.bus.publish("result", text=strip_emoji(final))     # the whole answer stays on screen after the last spoken block
+        if note:
+            # The full answer goes on a sticky note; the card keeps the short spoken part.
+            title = getattr(runner, "_card_task", "") or text
+            self.ctx.bus.publish("note", title=title[:80], markdown=strip_emoji(final))
+            summary = spoken_summary(final) or "Done."
+            self.ctx.bus.publish("result", text=f"{summary} Details are on the note.")
+        else:
+            self.ctx.bus.publish("result", text=strip_emoji(final))     # the whole answer stays on screen after the last spoken block
         await self._check_music(audio_request=bool(AUDIO_INTENT.search(text)) or getattr(runner, "played_media", False))
         return final
