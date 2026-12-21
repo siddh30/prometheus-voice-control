@@ -162,7 +162,7 @@ async def test_checklist_events_emitted_from_plan(config, bus, memory, browser):
     
     # Check that checklist was set
     assert len(agent.checklist) == 3
-    assert agent.checklist[0]['text'] == 'Go to https://example.com'
+    assert agent.checklist[0]['text'] == 'Go to example.com'
     assert agent.checklist[1]['text'] == "Click 'Link'"
     assert agent.checklist[2]['text'] == "Type 'test' into 'Input'"
 

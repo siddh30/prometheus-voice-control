@@ -101,7 +101,7 @@ struct AgentPanel: View {
                 HStack {
                     Label("CHECKLIST", systemImage: "checklist").font(.system(size: 9, weight: .bold, design: .rounded)).tracking(1.6)
                     Spacer()
-                    Text("\(model.checklist.filter { $0.status == "done" || $0.status == "skipped" }.count) of \(model.checklist.count)")
+                    Text("\(model.checklist.filter { ["done", "skipped", "failed"].contains($0.status) }.count) of \(model.checklist.count)")
                         .font(.system(size: 9, weight: .semibold, design: .rounded)).tracking(0.6)
                 }
                 .foregroundStyle(.white.opacity(0.5))
@@ -111,6 +111,7 @@ struct AgentPanel: View {
                         case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
                         case "in_progress": Spinner(color: model.palette.a)
                         case "skipped": Image(systemName: "minus.circle").foregroundStyle(.white.opacity(0.35))
+                        case "failed": Image(systemName: "xmark.circle.fill").foregroundStyle(Color.red.opacity(0.85))
                         default: Image(systemName: "circle").foregroundStyle(.white.opacity(0.35))
                         }
                         Text(item.text).font(.system(size: 12, weight: item.status == "in_progress" ? .semibold : .regular, design: .rounded))

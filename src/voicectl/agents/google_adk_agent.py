@@ -111,6 +111,7 @@ class PrometheusBrowserAgent:
         self.checklist: list[dict[str, str]] = []
         self.complexity = ""
         self.plan_summary = ""
+        self._in_plan = False
         self.played_media = False
         self._block_ids = 0
         self.risk = JevRisk(config.get("agent.risk.threshold", 0.6)) if JevRisk.available() and config.get("agent.risk.enabled", True) else None
@@ -196,8 +197,71 @@ class PrometheusBrowserAgent:
         log.warning("Step failed: %s: %s", step_text, exc)
         self.last_step = step_text
         self._consecutive_failures += 1
-        self.bus.publish("step", text=step_text, done=False, failed=True)
+        self._step(step_text, "failed")
         return f"Failed: {exc}"
+
+    # ---- checklist card ----
+    MAX_CARD_ITEMS = 12
+
+    @staticmethod
+    def _site(url: str) -> str:
+        """https://www.simplyrecipes.com/recipes/x -> simplyrecipes.com (what a person would call the page)."""
+        return re.sub(r"^https?://(www\.)?", "", url.strip()).split("/")[0] or url
+
+    @staticmethod
+    def _card_label(step_text: str) -> str:
+        """How a direct tool step reads on the checklist card ("" = not shown)."""
+        verb, _, rest = step_text.partition(": ")
+        if verb == "goto":
+            return f"Go to {PrometheusBrowserAgent._site(rest)}"
+        if verb == "click":
+            what = re.sub(r"^(click|tap|press)\s+(on\s+)?(the\s+)?", "", rest.strip(), flags=re.I)
+            return f"Click {what[:60]}"
+        if verb == "type":
+            return f"Type '{rest[:40]}'"
+        if verb == "scroll":
+            return f"Scroll {rest}"
+        if step_text in ("go back", "go forward"):
+            return step_text.capitalize()
+        return ""                                      # read page / screenshot: housekeeping, not shown
+
+    def _publish_checklist(self) -> None:
+        # Snapshot copies: the bus keeps data by reference and items change in place.
+        self.bus.publish("checklist", items=[dict(i) for i in self.checklist],
+                         summary=self.plan_summary or (f"Working on: {self.task}" if self.task else ""))
+
+    def _step(self, step_text: str, status: str) -> None:
+        """Publish a direct tool step (in_progress | done | failed) and mirror it on the checklist card.
+
+        The card used to come only from the plan tool, so once a plan stopped and the model went on with the
+        browser tools directly, the card froze on the dead plan (hand-off item 1e). Steps run inside a plan are
+        tracked by the plan's own status callback, so they are left alone here."""
+        if status == "in_progress":
+            self.bus.publish("step", text=step_text, done=False)
+        elif status == "done":
+            self.bus.publish("step", text=step_text, done=True)
+        else:
+            self.bus.publish("step", text=step_text, done=False, failed=True)
+        label = self._card_label(step_text)
+        if self._in_plan or not label:
+            return
+        last = self.checklist[-1] if self.checklist else None
+        if status != "in_progress" and last and last["text"] == label and last["status"] == "in_progress":
+            last["status"] = status
+        else:
+            self.checklist.append({"text": label, "status": status})
+            del self.checklist[:-self.MAX_CARD_ITEMS]
+        self._publish_checklist()
+
+    def _close_plan(self) -> None:
+        """A plan stopped early: its unfinished items are skipped, not left looking like work in progress."""
+        changed = False
+        for item in self.checklist:
+            if item["status"] in ("pending", "in_progress"):
+                item["status"] = "skipped"
+                changed = True
+        if changed:
+            self._publish_checklist()
 
     def _failure_cap_reached(self) -> bool:
         """True when browser actions have failed too many times in a row."""
@@ -217,7 +281,6 @@ class PrometheusBrowserAgent:
             except Exception as e:
                 log.error("Plan generation failed: %s", e)
                 self.bus.publish("error", message=f"Could not create a plan: {e}")
-                self.bus.publish("state", state="idle")
                 return f"I could not create a plan for that task: {e}"
 
             # Emit checklist event with the plan items
@@ -267,20 +330,24 @@ class PrometheusBrowserAgent:
             # A non-optional step failure is raised by StepExecutor.run. Catch
             # it here and return a message: letting it escape would make ADK
             # treat the whole turn as fatal (hand-off item 1a/1).
+            # The widget's state stays as it is: only stream_turn goes idle, at the end of the turn. The model
+            # usually carries on after a plan, so idle here showed "idle" during real work (hand-off item 1d).
+            self._in_plan = True
             try:
                 step_results = await executor.run(plan_result,
                                                   status_callback=update_checklist_status)
             except StepFailure as e:
                 log.error("Plan step failed: %s", e)
                 self.bus.publish("error", message=f"Plan step failed: {e}")
-                self.bus.publish("state", state="idle")
                 return (f"Failed: {e}. I can re-read the page or try a "
                         f"different approach.")
             except Exception as e:
                 log.error("Plan execution error: %s", e)
                 self.bus.publish("error", message=f"Plan execution error: {e}")
-                self.bus.publish("state", state="idle")
                 return f"Failed: {e}"
+            finally:
+                self._in_plan = False
+                self._close_plan()
 
             # Build summary
             summary_lines = []
@@ -290,18 +357,17 @@ class PrometheusBrowserAgent:
                 else:
                     summary_lines.append(f"✗ Step {i+1}: {result.step.action} - {result.detail}")
 
-            self.bus.publish("state", state="idle")
             return "\n".join(summary_lines)
 
         async def browser_goto(url: str) -> str:
             """Navigate to a URL and return page text."""
             step_text = f"goto: {url}"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             self.bus.publish("state", state="acting")
             try:
                 result = await self.browser.goto(url)
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -309,11 +375,11 @@ class PrometheusBrowserAgent:
         async def browser_read() -> str:
             """Read current page text and elements."""
             step_text = "read page"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             try:
                 result = await self.browser.read()
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -321,18 +387,18 @@ class PrometheusBrowserAgent:
         async def browser_click(index: int, description: str) -> str:
             """Click an element by index. Checks for risky actions and asks for approval if needed."""
             step_text = f"click: {description}"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             self.bus.publish("state", state="acting")
             # Check if this is a risky click. Pass the index so the approval
             # key is element-specific: denying/approving one element must not
             # auto-decide a different element later in the same turn.
             if not await self._check_approval("browser_click", {"description": description, "index": index}):
-                self.bus.publish("step", text=step_text, done=False, failed=True)
+                self._step(step_text, "failed")
                 return f"Action not approved: {description}"
             try:
                 result = await self.browser.click(index)
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -340,17 +406,17 @@ class PrometheusBrowserAgent:
         async def browser_type(index: int, text: str, submit: bool = False) -> str:
             """Type text into an input. Checks for risky actions and asks for approval if needed."""
             step_text = f"type: {text[:50]}"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             self.bus.publish("state", state="acting")
             # Check if this is a risky type action (especially if submit=True)
             blob = f"{text} {'submit' if submit else ''}"
             if not await self._check_approval("browser_type", {"text": blob}):
-                self.bus.publish("step", text=step_text, done=False, failed=True)
+                self._step(step_text, "failed")
                 return f"Action not approved: type {text[:50]}"
             try:
                 result = await self.browser.type(index, text, submit)
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -358,11 +424,11 @@ class PrometheusBrowserAgent:
         async def browser_scroll(direction: str, amount: float = 1.0) -> str:
             """Scroll the page."""
             step_text = f"scroll: {direction}"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             try:
                 result = await self.browser.scroll(direction, amount)
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -370,11 +436,11 @@ class PrometheusBrowserAgent:
         async def browser_back() -> str:
             """Go back in history."""
             step_text = "go back"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             try:
                 result = await self.browser.back()
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -382,11 +448,11 @@ class PrometheusBrowserAgent:
         async def browser_forward() -> str:
             """Go forward in history."""
             step_text = "go forward"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             try:
                 result = await self.browser.forward()
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result
             except Exception as e:
                 return self._fail_step(step_text, e)
@@ -394,11 +460,11 @@ class PrometheusBrowserAgent:
         async def browser_screenshot() -> bytes:
             """Take a screenshot."""
             step_text = "screenshot"
-            self.bus.publish("step", text=step_text, done=False)
+            self._step(step_text, "in_progress")
             try:
                 result = await self.browser.screenshot()
                 self._consecutive_failures = 0
-                self.bus.publish("step", text=step_text, done=True)
+                self._step(step_text, "done")
                 return result[0] if result else b""
             except Exception as e:
                 # Returns bytes, so unlike the text tools it cannot return a
@@ -406,7 +472,7 @@ class PrometheusBrowserAgent:
                 log.warning("Step failed: %s: %s", step_text, e)
                 self.last_step = step_text
                 self._consecutive_failures += 1
-                self.bus.publish("step", text=step_text, done=False, failed=True)
+                self._step(step_text, "failed")
                 return b""
 
         return [
@@ -574,7 +640,7 @@ Only return the JSON, no explanation."""
         for step in plan.steps:
             # Build description for the step
             if step.action == "goto":
-                desc = f"Go to {step.value}"
+                desc = f"Go to {self._site(step.value)}"
             elif step.action == "click":
                 desc = f"Click '{step.target}'"
             elif step.action == "type":
@@ -746,8 +812,10 @@ Only return the JSON, no explanation."""
         self.task = text
         self.complexity = complexity
         
-        # Track checklist items as steps execute
-        checklist_items: list[dict[str, str]] = []
+        # A fresh card per request: the previous request's plan or steps must not linger.
+        self.checklist = []
+        self.plan_summary = ""
+        self._in_plan = False
         
         # Clear approval memory for new turn
         self._denied_actions.clear()
@@ -829,6 +897,19 @@ Only return the JSON, no explanation."""
                     for part in last_event.content.parts:
                         if part.text:
                             final += part.text
+                if not final.strip():
+                    # Qwen's last message can be empty (only a tool call, or only reasoning). Fall back to the
+                    # last thing it said this turn, so the user is not left with no answer (hand-off item 1c).
+                    log.info("final event had no text (parts: %s); using the last text of the turn",
+                             [("text" if p.text else "call" if p.function_call else "other")
+                              for p in (last_event.content.parts if last_event.content else []) or []])
+                    for ev in reversed(events):
+                        texts = [p.text for p in ((ev.content.parts if ev.content else None) or []) if p.text]
+                        if any(t.strip() for t in texts):
+                            final = "".join(texts)
+                            break
+                if not final.strip() and self.browser.last_url:
+                    final = f"I stopped on {self.browser.last_title or self.browser.last_url}."
 
             # Strip any leaked reasoning text
             final = self._strip_reasoning(final)

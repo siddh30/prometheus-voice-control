@@ -1,0 +1,134 @@
+"""The checklist card follows what the browser is actually doing (hand-off items 1c, 1d, 1e).
+
+Before: the card came only from the plan tool. When a plan stopped early, the model carried on with the browser tools
+directly and the card stayed frozen on the dead plan, with "pending" steps that would never run. These tests drive the
+real tools with a fake browser and assert on the published checklist snapshots: what the widget would show.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from voicectl.agents.playbook import Plan, Step, StepFailure
+from test_tool_error_handling import FakeBrowser, make_agent, tool
+
+
+def cards(events):
+    return [d["items"] for t, d in events if t == "checklist"]
+
+
+def last_card(events):
+    return cards(events)[-1]
+
+
+@pytest.mark.asyncio
+async def test_direct_steps_appear_on_the_card_and_update_live(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    agent.task = "pizza recipe"
+    await tool(agent, "browser_goto")("https://www.simplyrecipes.com/recipes/homemade_pizza/")
+    # Live: the step is shown in progress first, then marked done in place (not added twice).
+    shown = cards(events)
+    assert shown[0] == [{"text": "Go to simplyrecipes.com", "status": "in_progress"}]
+    assert shown[-1] == [{"text": "Go to simplyrecipes.com", "status": "done"}]
+    await tool(agent, "browser_scroll")("down")
+    await tool(agent, "browser_read")()                       # housekeeping: not on the card
+    assert last_card(events) == [{"text": "Go to simplyrecipes.com", "status": "done"},
+                                 {"text": "Scroll down", "status": "done"}]
+    summary = [d["summary"] for t, d in events if t == "checklist"][-1]
+    assert summary == "Working on: pizza recipe"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_step_shows_failed_on_the_card(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser(raise_on={"click"}))
+    agent._check_approval = _yes
+    out = await tool(agent, "browser_click")(17, "Jump to recipe")
+    assert out.startswith("Failed:")
+    assert last_card(events) == [{"text": "Click Jump to recipe", "status": "failed"}]
+    await tool(agent, "browser_click")(3, "Click on the JUMP TO RECIPE button")    # Qwen often starts with "Click"
+    assert last_card(events)[-1]["text"] == "Click JUMP TO RECIPE button"
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_plan_is_skipped_and_the_card_keeps_following_the_browser(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    plan = Plan(goal="pizza recipe", steps=[
+        Step(action="goto", value="https://www.google.com"),
+        Step(action="type", target="q", value="pizza recipe"),
+        Step(action="click", target="Google Search"),
+    ])
+
+    async def gen(goal):
+        return plan
+
+    class StopsAtStep2:
+        def __init__(self, *a, **k): pass
+
+        async def run(self, p, status_callback=None):
+            status_callback(0, "in_progress")
+            status_callback(0, "done")
+            status_callback(1, "in_progress")
+            raise StepFailure("Element 'q' not found on page")
+
+    agent._generate_plan = gen
+    import voicectl.agents.google_adk_agent as mod
+    real = mod.StepExecutor
+    mod.StepExecutor = StopsAtStep2
+    try:
+        out = await tool(agent, "plan")("pizza recipe")
+    finally:
+        mod.StepExecutor = real
+    assert out.startswith("Failed:")
+    after_plan = last_card(events)
+    assert [i["status"] for i in after_plan] == ["done", "skipped", "skipped"]
+    assert after_plan[0]["text"] == "Go to google.com"   # nothing left "pending"
+    assert not any(t == "state" and d.get("state") == "idle" for t, d in events)  # no idle mid-turn (1d)
+
+    await tool(agent, "browser_goto")("https://www.bing.com/search?q=pizza+recipe")
+    card = last_card(events)
+    assert card[-1] == {"text": "Go to bing.com", "status": "done"}
+    assert all(i["status"] != "pending" for i in card)
+
+
+@pytest.mark.asyncio
+async def test_card_is_capped(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    for i in range(20):
+        await tool(agent, "browser_scroll")("down" if i % 2 else "up")
+    assert len(last_card(events)) == agent.MAX_CARD_ITEMS
+
+
+async def _yes(*a, **k):
+    return True
+
+
+def _event(text=None, call=False):
+    parts = []
+    if text is not None:
+        parts.append(SimpleNamespace(text=text, function_call=None))
+    if call:
+        parts.append(SimpleNamespace(text=None, function_call=SimpleNamespace(name="browser_scroll")))
+    return SimpleNamespace(content=SimpleNamespace(parts=parts), turn_complete=False)
+
+
+@pytest.mark.asyncio
+async def test_empty_last_message_falls_back_to_the_last_thing_said(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    said = "Here is the recipe: 500 g flour, 325 ml water, 10 g salt, 7 g yeast."
+    script = [_event(said), _event(call=True), _event("")]
+
+    class Runner:
+        async def run_async(self, **kw):
+            for e in script:
+                yield e
+
+    async def ensure():
+        return Runner(), "s1"
+
+    agent._ensure_session = ensure
+    final = ""
+    async for ev in agent.stream_turn("pizza recipe", publish_result=False):
+        final = getattr(ev, "text", final)
+    assert final == said

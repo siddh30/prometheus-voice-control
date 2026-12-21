@@ -76,7 +76,7 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
   3. Tests with a fake page that replaces its DOM after load (`scripts/serve_fake_site.py` can serve one).
   4. Same check for `ChromeBrowser` / `DevToolsBrowser` if they use the same numbering.
 
-### 1c. The run ended with an empty answer (Air, release v3, same run)
+### 1c. The run ended with an empty answer (FIXED by Claude, fallback only; see below)
 - **Symptom:** after 25 model calls the turn finished with `result {'text': ''}`. It did not hit the 50-event limit or the
   3-failures cap (neither log line appears). The user saw and heard no final answer to "give me the recipe".
 - **Likely cause:** `stream_turn` takes `final` only from the LAST event's text parts. If Qwen's last message has no
@@ -84,11 +84,11 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
 - **Needed:** log the final event's parts (text length, function calls); fall back to the last non-empty text of the
   turn; if there is none, say what was done (for example the last page reached) instead of nothing.
 
-### 1d. The plan tool sets the widget to idle while the agent is still working
+### 1d. The plan tool sets the widget to idle while the agent is still working (FIXED by Claude)
 - In the same run, the plan tool failed at "Click 'Google Search'" and published `state idle` (20:01:03), while the agent
   went on for another 48 s. The widget shows idle during real work. Only `stream_turn` should go idle at the end.
 
-### 1e. The checklist freezes when the plan fails and the agent carries on without it (Air, release v4)
+### 1e. The checklist freezes when the plan fails and the agent carries on without it (FIXED by Claude, except point 3)
 - **Symptom (user report, daemon.log 20:14:30 to 20:15:07):** the checklist card shows the plan's steps ("Type 'best pizza
   recipe' into 'q'" skipped, "Click 'Google Search'", "Scroll down", "Click 'recipe link'" still pending) while the
   browser is on Bing, then Simply Recipes, then Taste of Home. The card never changes after 20:14:36.
@@ -105,6 +105,22 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
      executor should also match `name`/`placeholder`/`aria-label`.
   4. A test that the card never shows `pending` items from a plan that has stopped.
 - Same run: the answer was empty again (`result {'text': ''}` at 20:15:07, see 1c). The Edge voice error is gone (v4 has edge-tts 7.4.2).
+
+**Done by Claude for 1c, 1d and 1e (do not redo; review welcome).** All in `src/voicectl/agents/google_adk_agent.py`,
+tests in `tests/test_checklist_sync.py` (all 5 fail on the old code):
+- Every direct browser tool publishes its step through `_step(text, status)`. That keeps the card in sync live: the item
+  shows `in_progress`, then `done` or `failed`, in place. Outside a plan only; `_in_plan` is set while the plan executor
+  runs, because its own status callback drives the card then. `read page` and `screenshot` are not shown. The card is
+  capped at 12 items, the summary is "Working on: <task>", and it is reset at the start of each turn.
+- When a plan stops early, `_close_plan` marks its pending/in-progress items `skipped`.
+- The plan tool no longer publishes `state idle` (1d); only `stream_turn` goes idle at the end.
+- 1c: if the last event has no text, `final` falls back to the last text the model said this turn. If there is none, it
+  falls back to "I stopped on <page>". It logs the parts of the empty final event, so the real cause can be confirmed from
+  daemon.log. **Still yours:** why Qwen's last message is empty (check that log line on the next failing run).
+- Card labels: "Go to simplyrecipes.com" (site, not full URL, also for plan items) and "Click JUMP TO RECIPE button"
+  (a leading "Click on the" from the model is dropped). The widget has a new `failed` status (red cross).
+- **Still yours from 1e:** point 3, planner targets must be visible text, not a name attribute like `q`. Also 1b (clicks on
+  re-rendering pages).
 
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.

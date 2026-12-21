@@ -35,7 +35,7 @@ struct Palette {
 struct ChecklistItem: Identifiable {
     let id = UUID()
     var text: String
-    var status: String          // pending | in_progress | done | skipped
+    var status: String          // pending | in_progress | done | skipped | failed
 }
 
 struct Step: Identifiable {
