@@ -124,6 +124,37 @@ tests in `tests/test_checklist_sync.py` (all 5 fail on the old code):
 - **Still yours from 1e:** point 3, planner targets must be visible text, not a name attribute like `q`. Also 1b (clicks on
   re-rendering pages).
 
+### 1f. Results: answers become a sticky note on screen (Claude builds the note; Hermes shapes what goes in it)
+Evidence: "find relevant roles for me based on my LinkedIn profile" (Air, release v9, daemon.log 21:31:17 to 21:33:56).
+It worked: Qwen opened the user's LinkedIn (their own Chrome, signed in), searched Jobs and answered with 13 roles. But:
+- The answer took about 2 minutes after the last step, because a 13-item Markdown list was generated and then read aloud.
+- It opened with "Perfect! I've found excellent job matches for you. Let me compile...", which breaks the prompt's
+  "lead with the outcome" rule.
+- No links: the user cannot open any of the 13 postings.
+- The location filter was never set (the "All filters" click failed, item 1b), so results mixed Seattle and New York, and the
+  answer did not say so.
+
+**What Claude is building (do not build it too):** a sticky note window in the widget. The daemon publishes a `note`
+event `{title, markdown}`; the widget renders headings, lists, bold and `[links](url)` (opening in the user's Chrome),
+with Copy, Save (Markdown to `~/Documents/Prometheus/`) and Pin. Until your part lands, the voice mode turns any long or
+list-shaped final answer into a note automatically and speaks only the opening sentences.
+
+**Yours, in `prompts/agent_prompt.txt` and `google_adk_agent.py`:**
+1. A `finish(summary: str, title: str = "", details_markdown: str = "", not_done: str = "")` tool the model calls once at
+   the end of a task with results. It publishes `bus.publish("note", title=..., markdown=details_markdown +
+   (not_done as a final "## Not done" section))` and returns; `summary` (1 or 2 spoken sentences, outcome first)
+   becomes the turn's final text. Plain chat answers do not use it.
+2. The note format: one Markdown list item per result, with the link first and the facts after it, for example
+   `- [AI Engineer - VP](https://www.linkedin.com/jobs/view/123) Morgan Stanley, New York, $180K-$240K. Fits: led
+   agentic systems in wealth management.` Group under `##` headings only when there are more than 6 items. No "Perfect!",
+   no preamble.
+3. Collect each item's URL from the page (`href` is in the element list of `browser_read`). No result without a link
+   when the page has one.
+4. `not_done`: anything asked for and not achieved, in plain words ("Couldn't set the location to New York; some
+   results are in Seattle."). This one would have caught the location filter.
+5. Tests: `finish` publishes one `note` event with the expected Markdown; the final text is the summary; a task with a
+   failed step it gave up on lists it under "Not done".
+
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.
 Once item 1 is fixed, give the user a short script of requests to try (search, open a result, a request that needs approval)
