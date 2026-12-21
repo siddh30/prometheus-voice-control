@@ -37,6 +37,28 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
      really missing must still fail. Existing tests: `tests/` (run `scripts/dev.sh test`).
 - **Do not** weaken the approval gate or the safety checks to make the step pass.
 
+### 1a. One failed browser step ends the whole turn (blocker, found on the MacBook Air, release v2)
+- **Symptom:** "get me a pizza" ran goto Google, type "pizza recipe" (approved), goto a recipe page, scroll, then
+  `click: Jump to recipe section` failed and the turn stopped with `Error: No such element; call browser_read again.`
+- **Log (daemon.log, 19:15:39 to 19:15:54):** `LookupError: No such element; call browser_read again.` raised from
+  `self.browser.click(index)`, then `Root node prometheus_browser_agent failed` (`DynamicNodeFailError`), then
+  `Error in stream_turn`.
+- **Root cause:** Qwen clicked an element index from an old `browser_read` after navigating and scrolling. That is a
+  normal mistake the model can recover from, and the error text even says how. But every browser tool in `_create_tools`
+  (`src/voicectl/agents/google_adk_agent.py`: `browser_goto`, `browser_read`, `browser_click`, `browser_type`,
+  `browser_scroll`, `browser_back`, `browser_forward`, `browser_screenshot`) marks the step failed and then re-raises
+  (`except Exception: ...; raise`). Google ADK treats an exception raised inside a tool as fatal for the node, so the model
+  never sees the error.
+- **Needed:**
+  1. The tools return the failure to the model as their result (for example `"Failed: <error>"`), still publishing the
+     failed step to the card, so the model can re-read the page and retry.
+  2. Guard against loops: the 50-event limit in `stream_turn` exists; consider also stopping after N failures in a row with
+     a clear spoken message.
+  3. Consider having `browser_click`/`browser_type` refuse an index from a read taken before the last navigation or
+     scroll (or re-read automatically), since stale indices are the common cause.
+  4. Tests: a tool whose backend raises returns a "Failed: ..." string and the turn continues; the step is marked failed.
+- Related: when the turn does end on an error, the user hears nothing useful. Make the spoken/final text say what failed.
+
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.
 Once item 1 is fixed, give the user a short script of requests to try (search, open a result, a request that needs approval)
