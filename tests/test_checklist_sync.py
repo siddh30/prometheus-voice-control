@@ -343,7 +343,7 @@ async def test_repeating_the_same_action_is_pointed_out(tmp_path):
     agent, _ = make_agent(tmp_path, FakeBrowser())
     first = await tool(agent, "browser_goto")("https://example.com")
     again = await tool(agent, "browser_goto")("https://example.com")
-    assert not first.startswith("Note:") and again.startswith("Note: this is the same action")
+    assert not first.startswith("Note:") and again.startswith("Note: you already did exactly this")
 
 
 def test_site_notes_are_given_where_they_apply_and_only_once(tmp_path):
@@ -390,3 +390,81 @@ def test_big_requests_get_a_bigger_budget_only_when_asked(tmp_path):
     agent, _ = make_agent(tmp_path, FakeBrowser())
     agent._big_request = True
     assert agent._max_steps() == 40
+
+
+@pytest.mark.asyncio
+async def test_a_question_to_the_user_is_not_nudged_and_the_answer_continues_the_request(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    sent = []
+
+    class Runner:
+        async def run_async(self, user_id, session_id, new_message):
+            sent.append(new_message.parts[0].text)
+            say = "Which dates work for you?" if len(sent) == 1 else "Here are flights to Paris."
+            yield SimpleNamespace(content=SimpleNamespace(parts=[SimpleNamespace(
+                text=say, function_call=None, thought=None)]), turn_complete=True)
+
+    async def session():
+        return Runner(), "s"
+    agent._ensure_session = session
+    out = [e async for e in agent.stream_turn("plan a weekend trip to Paris for me", complexity="multi")]
+    assert len(sent) == 1 and out[-1].text.endswith("?")          # asked, not nudged
+    assert agent._asked_user
+    started = []
+    agent.milestones.start = lambda request: started.append(request)
+    [e async for e in agent.stream_turn("the second weekend of March works best", complexity="multi")]
+    assert agent._card_task == "plan a weekend trip to Paris for me"     # same request, same card
+    assert started and "second weekend of March" in started[0] and "trip to Paris" in started[0]
+    assert not agent._asked_user
+
+
+@pytest.mark.asyncio
+async def test_the_agent_can_save_what_the_user_tells_it(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    adk_agent = await agent._create_agent()
+    remember = next(t.func for t in adk_agent.tools if t.func.__name__ == "remember")
+    assert await remember("Dream Companies", "OpenAI, Anthropic") == "Saved dream_companies."
+    assert agent.memory.facts()["dream_companies"] == "OpenAI, Anthropic"
+    from voicectl.core.maintenance import PROTECTED_FACTS
+    assert {"dream_companies", "career_goals"} <= PROTECTED_FACTS
+
+
+def test_job_requests_bring_the_jobs_notes():
+    from voicectl.agents import site_skills
+    names = [k.name for k in site_skills.for_request("find relevant positions on LinkedIn", site_skills.load())]
+    assert "jobs" in names and "linkedin" in names
+
+
+@pytest.mark.asyncio
+async def test_a_job_search_asks_for_what_only_the_user_knows_first(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    sent = []
+
+    class Runner:
+        async def run_async(self, user_id, session_id, new_message):
+            sent.append(new_message.parts[0].text)
+            yield SimpleNamespace(content=SimpleNamespace(parts=[SimpleNamespace(
+                text="Here are roles at OpenAI.", function_call=None, thought=None)]), turn_complete=True)
+
+    async def session():
+        return Runner(), "s"
+    agent._ensure_session = session
+    out = [e async for e in agent.stream_turn("find relevant job positions on LinkedIn", complexity="multi")]
+    assert not sent and "dream companies" in out[-1].text                # asked by the app, before any model call
+    [e async for e in agent.stream_turn("OpenAI and Anthropic; go ahead", complexity="multi")]
+    assert "find relevant job positions on LinkedIn" in sent[0] and "OpenAI and Anthropic" in sent[0]
+    # asked once per session; and never when the facts are known
+    agent._asked_skills.clear()
+    agent.memory.remember("dream_companies", "OpenAI")
+    agent.memory.remember("career_goals", "lead an AI team")
+    agent.memory.remember("resume_summary", "VP Applied AI")
+    assert agent._question_first("more jobs please") == ""
+
+
+@pytest.mark.asyncio
+async def test_repeats_are_counted_across_the_request(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    goto = tool(agent, "browser_goto")
+    await goto("https://a.example"); await goto("https://b.example")
+    again = await goto("https://a.example")
+    assert "already did exactly this" in again

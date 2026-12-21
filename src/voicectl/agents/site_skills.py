@@ -21,9 +21,12 @@ class SiteSkill:
     domains: tuple[str, ...]
     words: tuple[str, ...]
     body: str
+    needs: tuple[str, ...] = ()       # facts (or "resume") the request should not start without
+    ask: str = ""                     # the question the app asks when any of them is missing
 
     def text(self) -> str:
-        return f"Site notes for {self.domains[0]}:\n{self.body}"
+        about = self.domains[0] if self.domains else f"{self.name} requests"
+        return f"Site notes for {about}:\n{self.body}"
 
 
 def _parse(path: Path) -> SiteSkill | None:
@@ -33,7 +36,8 @@ def _parse(path: Path) -> SiteSkill | None:
         return None
     meta = dict(line.split(":", 1) for line in m.group(1).splitlines() if ":" in line)
     split = lambda k: tuple(x.strip().lower() for x in meta.get(k, "").split(",") if x.strip())
-    return SiteSkill(path.stem, split("domains"), split("words"), m.group(2).strip())
+    return SiteSkill(path.stem, split("domains"), split("words"), m.group(2).strip(), split("needs"),
+                     meta.get("ask", "").strip())
 
 
 def load(directory: Path = SITES_DIR) -> list[SiteSkill]:

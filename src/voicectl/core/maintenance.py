@@ -31,7 +31,8 @@ from voicectl.core.memory import Memory
 
 log = logging.getLogger("voicectl.maintenance")
 
-PROTECTED_FACTS = {"resume_summary", "session_digest"}
+PROTECTED_FACTS = {"resume_summary", "session_digest",          # what the user told us about their career: never pruned
+                   "dream_companies", "career_goals", "target_roles", "job_location", "work_style"}
 DIGEST_PROMPT = ("Below is a log of what a voice assistant and its user did in the last session. Write a note of at most 120 words "
                  "that the assistant can read next time: the user's goals and preferences that came up, what was found or decided, "
                  "and anything left unfinished. Facts only, no chit-chat, no greetings.\n\n{log}")

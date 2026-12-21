@@ -132,8 +132,12 @@ class PrometheusBrowserAgent:
         self._last_action: str | None = None   # the previous action and its page (see _same_as_last)
         self._last_page: str | None = None
         self._repeats = 0
+        self._seen: dict[str, int] = {}       # actions taken this request -> times (see _same_as_last)
         self._steps_used = 0
         self._big_request = False
+        self._asked_user = False              # the last answer was a question to the user (see stream_turn)
+        self._pending_question = ""           # a question the app asked before running the agent (_question_first)
+        self._asked_skills: set[str] = set()  # skills whose questions were asked this session
         self.documents = Documents(documents_dir(memory), memory)   # files the user gave Prometheus (core/documents.py)
         self.site_skills = site_skills.load()     # prompts/sites/*.md, added only where they apply
         self._skills_given: set[str] = set()       # per session: each site's notes are given once
@@ -234,8 +238,10 @@ class PrometheusBrowserAgent:
     def _same_as_last(self, action: str, page: str) -> str:
         """Tell the model when it repeats the action it just took and the page came back the same: on 2026-12-20 it
         ran the same find three times in a row. Scrolls are exempt (scrolling again moves on)."""
-        repeat = action == self._last_action
-        self._repeats = self._repeats + 1 if repeat else 0
+        # Counted over the whole request, not only back to back: on 2026-12-21 it alternated two finds (A, B, A, B).
+        self._seen[action] = self._seen.get(action, 0) + 1
+        repeat = self._seen[action] > 1
+        self._repeats = self._seen[action] - 1
         self._last_action, self._last_page = action, page
         if self._repeats >= 2:
             # Ignored the note below and did it a third time (2026-12-20: the same find, three times).
@@ -243,9 +249,23 @@ class PrometheusBrowserAgent:
                                "already shows, try a different action, or give the final answer.")
         page = self._with_site_notes(page)
         if repeat:
-            return ("Note: this is the same action as your previous one. Do not repeat it: "
+            return ("Note: you already did exactly this earlier in this request. Do not repeat it: "
                     "use what you already have, try something different, or give the final answer.\n\n" + page)
         return page
+
+    def _question_first(self, text: str) -> str:
+        """The question to ask before starting, when a skill for this request needs facts the user has not given yet
+        (asked once per session per skill; "go ahead" then means go with what we have)."""
+        facts = self.memory.facts()
+        have_resume = "resume_summary" in facts or any(d.kind == "resume" for d in self.documents.list())
+        for k in site_skills.for_request(text, self.site_skills):
+            if not k.ask or k.name in self._asked_skills:
+                continue
+            missing = [n for n in k.needs if not (have_resume if n == "resume" else facts.get(n))]
+            if missing:
+                self._asked_skills.add(k.name)
+                return k.ask
+        return ""
 
     def _with_site_notes(self, page: str) -> str:
         """The first time the agent lands on a site with a skill file this session, its notes follow the page."""
@@ -533,6 +553,15 @@ class PrometheusBrowserAgent:
             except Exception as e:
                 return self._fail_step(step_text, e)
 
+        async def remember(key: str, value: str) -> str:
+            """Save something the user told you about themselves so you never ask again (for example key
+            "dream_companies", value "Google, OpenAI"). Use short snake_case keys."""
+            key = re.sub(r"[^a-z0-9_]+", "_", key.lower()).strip("_")[:40]
+            if not key or not value.strip():
+                return "Failed: key and value are both needed."
+            self.memory.remember(key, value.strip()[:500])
+            return f"Saved {key}."
+
         async def read_document(name: str) -> str:
             """Read the full text of a document the user gave you (their resume, notes, a brief), by the name listed
             under "Documents the user gave you", or "resume"."""
@@ -610,6 +639,7 @@ class PrometheusBrowserAgent:
             FunctionTool(func=browser_scroll),
             FunctionTool(func=browser_find),
             FunctionTool(func=read_document),
+            FunctionTool(func=remember),
             FunctionTool(func=browser_back),
             FunctionTool(func=browser_forward),
             FunctionTool(func=browser_screenshot),
@@ -715,6 +745,7 @@ class PrometheusBrowserAgent:
         self._session_id = None
         self._session_row = None
         self._skills_given.clear()
+        self._asked_skills.clear()
         self._dead_ends.clear()
 
     def _recap(self) -> str:
@@ -862,7 +893,7 @@ Only return the JSON, no explanation."""
 
     def _publish_milestones(self, items: list[dict], request: str) -> None:
         self.checklist = items
-        self.bus.publish("checklist", items=items, summary=f"Working on: {request}")
+        self.bus.publish("checklist", items=items, summary=f"Working on: {self._card_task or request}")   # the user's words, not the planner's
 
     def _qwen_instruction(self) -> str:
         """The Qwen agent's instructions: how to browse with these tools, site tips, the answer format, and what we
@@ -1051,7 +1082,29 @@ Only return the JSON, no explanation."""
         
         # A fresh card per request: the previous request's plan or steps must not linger. A short follow-up
         # ("yes", "go ahead", "the second one") continues the same request, so it keeps the card and its title.
-        if not _retried and (len(text.split()) > 3 or not self._card_task):
+        answering = self._asked_user and bool(self._card_task)       # the reply to a question the agent asked
+        self._asked_user = False
+        question = "" if (answering or _retried or complexity not in ACTION_LEVELS) else self._question_first(text)
+        if question:
+            # The request needs things only the user knows (jobs: dream companies, goals, a resume). The app asks
+            # straight away, before any browsing; the reply comes back here as `answering` with the request kept.
+            self._card_task, self.checklist, self.plan_summary = text, [], ""
+            self._pending_question = question
+            self._asked_user = True
+            self._block_ids += 1
+            yield TextStart(self._block_ids)
+            yield TextDelta(self._block_ids, question)
+            yield TextEnd(self._block_ids)
+            if publish_result:
+                self.bus.publish("result", text=question)
+            self.bus.publish("state", state="idle", mode=self.mode_name)
+            yield Finished(question)
+            return
+        if answering and not _retried:
+            # "Google and OpenAI; I want to lead AI teams" answers the agent's question: same request, same card title,
+            # and the plan is made for the request with the answer in mind.
+            self.milestones.start(f"{self._card_task} (the user added: {text})")
+        elif not _retried and (len(text.split()) > 3 or not self._card_task):
             self.checklist = []
             self.plan_summary = ""
             self._card_task = text
@@ -1070,7 +1123,8 @@ Only return the JSON, no explanation."""
         self._consecutive_failures = 0
         self._last_action = self._last_page = None
         self._repeats = 0
-        if not _retried and (len(text.split()) > 3 or not self._card_task):
+        self._seen = {}
+        if not _retried and (answering or len(text.split()) > 3 or not self._card_task):
             self._steps_used = 0                       # a follow-up ("yes", "go on") keeps the same budget
             self._big_request = self._is_big_request(text, complexity)
 
@@ -1091,6 +1145,16 @@ Only return the JSON, no explanation."""
             notes = self._skills_for_request(text) if not _retried else ""
             if notes:
                 prompt = f"{prompt}\n\n{notes}"
+            if answering and self._pending_question:
+                # The agent never saw the request (the app asked first): give it both.
+                prompt = (f"{self._card_task}\n\nBefore starting, the user was asked: {self._pending_question}\n"
+                          f"Their answer: {text}\nSave what they told you with remember, then do the request.")
+                if hints:                                  # the plan, already made for the request plus the answer
+                    prompt = f"{hints}\n\n{prompt}"
+                notes = self._skills_for_request(self._card_task)
+                if notes:
+                    prompt = f"{prompt}\n\n{notes}"
+                self._pending_question = ""
             if _retried:
                 prompt = NO_TOOL_NUDGE
 
@@ -1117,7 +1181,8 @@ Only return the JSON, no explanation."""
                 if any(p.function_call for p in parts):
                     tools_used += 1
                 elif (not tools_used and not _retried and complexity in ACTION_LEVELS
-                      and any(p.text and p.text.strip() for p in parts)):
+                      and any(p.text and p.text.strip() for p in parts)
+                      and not any(p.text and "?" in p.text for p in parts)):   # asking the user first is fine
                     # An action request answered without a single tool call: Qwen sometimes says "I've opened your
                     # profile" without opening anything (2026-12-20). Hold that answer back and nudge it once.
                     held_back = True
@@ -1220,6 +1285,7 @@ Only return the JSON, no explanation."""
                 yield TextDelta(self._block_ids, final)
                 yield TextEnd(self._block_ids)
 
+            self._asked_user = final.rstrip().endswith("?") and not failure_stop
             if publish_result:
                 self.bus.publish("result", text=final)
 

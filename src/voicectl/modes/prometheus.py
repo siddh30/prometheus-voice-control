@@ -369,6 +369,10 @@ class PrometheusMode(ConversationMode):
         if self.ctx.config.get("agent.instant_browser", True) and (cmd := match_instant(text)) is not None:
             if (done := await self._instant_browser(cmd, text)) is not None:
                 return done
+        # The agent just asked the user something ("Any dream companies?"): the reply is its answer, whatever it
+        # sounds like on its own ("Google and OpenAI" is not small talk), so it goes straight back to the agent.
+        if getattr(self._runner(), "_asked_user", False):
+            return await self._agent_turn(text, Complexity("multi", "answer"))
         # Exact one-step commands ("open Safari", "volume 30") don't need the model: instant.
         fast = fast_route(text)
         if fast is not None and fast.kind == "action":

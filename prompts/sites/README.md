@@ -1,6 +1,7 @@
 # Site skills
 
-One file per website: shortcuts and quirks the browser agent should know there. The agent's main instructions
+One file per website (shortcuts and quirks the browser agent should know there), or per kind of task
+(`jobs.md`: what to ask before a job search). A task file has words but no domains. The agent's main instructions
 (`prompts/qwen_agent_prompt.txt`) stay general and work on any site; a site's file is added only when it applies:
 
 - when the request names the site (any word in `words:`), it is added to the request, and
