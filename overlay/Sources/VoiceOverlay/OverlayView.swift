@@ -19,6 +19,14 @@ struct OverlayView: View {
     /// scrolls, with a scroll bar, starting at its newest end.
     var body: some View {
         let measured = card.fixedSize(horizontal: false, vertical: true)
+            .onDrop(of: [.fileURL], isTargeted: nil) { providers in       // drop a file on the card: Prometheus reads and keeps it
+                for p in providers {
+                    _ = p.loadObject(ofClass: URL.self) { url, _ in
+                        if let url, url.isFileURL { DispatchQueue.main.async { model.send(.document(path: url.path)) } }
+                    }
+                }
+                return true
+            }
             .background(GeometryReader { Color.clear.preference(key: HeightKey.self, value: $0.size.height) })
         if snapshotFlat || cardHeight <= Self.windowHeight {
             measured.frame(width: Self.windowWidth, height: Self.windowHeight, alignment: .bottom)

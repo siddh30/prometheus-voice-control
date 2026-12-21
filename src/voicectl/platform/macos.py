@@ -46,3 +46,68 @@ class MacOS:
     async def say_to_file(self, text: str, path: str) -> None:
         p = await asyncio.create_subprocess_exec("say", "-o", path, text)
         await p.wait()
+
+    # ---- text recognition (Vision framework): photos, screenshots, scanned pages ----
+    def recognize_text(self, path: str, page: int | None = None) -> str:
+        """The text in an image file, or in one page (1-based) of a PDF drawn as a picture."""
+        return _ocr_pdf_page(path, page) if page else _ocr_image(path)
+
+
+def _ocr_cgimage(cg) -> str:
+    import Vision
+    req = Vision.VNRecognizeTextRequest.alloc().init()
+    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    req.setUsesLanguageCorrection_(True)
+    handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg, None)
+    ok, err = handler.performRequests_error_([req], None)
+    if not ok:
+        raise ValueError(f"text recognition failed ({err})")
+    found = []
+    for obs in req.results() or []:
+        cand = obs.topCandidates_(1)
+        if cand:
+            box = obs.boundingBox()                     # origin bottom-left, 0..1
+            found.append((round(1 - box.origin.y - box.size.height, 2), box.origin.x, cand[0].string()))
+    lines, last_y = [], None                           # reading order: top to bottom, left to right on a line
+    for y, x, t in sorted(found):
+        if last_y is not None and abs(y - last_y) < 0.012 and lines:
+            lines[-1] += "  " + t
+        else:
+            lines.append(t)
+        last_y = y
+    return "\n".join(lines)
+
+
+def _ocr_image(path: str) -> str:
+    import Quartz
+    from Foundation import NSURL
+    src = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(path), None)
+    cg = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None) if src else None
+    if cg is None:
+        raise ValueError("not an image")
+    # Flatten onto white: text on a transparent background (screenshots, exported PNGs) reads as black on black.
+    w, h = Quartz.CGImageGetWidth(cg), Quartz.CGImageGetHeight(cg)
+    ctx = Quartz.CGBitmapContextCreate(None, w, h, 8, 0, Quartz.CGColorSpaceCreateDeviceRGB(),
+                                       Quartz.kCGImageAlphaPremultipliedLast)
+    Quartz.CGContextSetRGBFillColor(ctx, 1, 1, 1, 1)
+    Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, w, h))
+    Quartz.CGContextDrawImage(ctx, Quartz.CGRectMake(0, 0, w, h), cg)
+    return _ocr_cgimage(Quartz.CGBitmapContextCreateImage(ctx))
+
+
+def _ocr_pdf_page(path: str, number: int, scale: float = 2.0) -> str:
+    import Quartz
+    from Foundation import NSURL
+    doc = Quartz.CGPDFDocumentCreateWithURL(NSURL.fileURLWithPath_(path))
+    page = Quartz.CGPDFDocumentGetPage(doc, number)
+    box = Quartz.CGPDFPageGetBoxRect(page, Quartz.kCGPDFMediaBox)
+    w, h = int(box.size.width * scale), int(box.size.height * scale)
+    ctx = Quartz.CGBitmapContextCreate(None, w, h, 8, 0, Quartz.CGColorSpaceCreateDeviceRGB(),
+                                       Quartz.kCGImageAlphaPremultipliedLast)
+    Quartz.CGContextSetRGBFillColor(ctx, 1, 1, 1, 1)
+    Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, w, h))
+    Quartz.CGContextScaleCTM(ctx, scale, scale)
+    Quartz.CGContextDrawPDFPage(ctx, page)
+    return _ocr_cgimage(Quartz.CGBitmapContextCreateImage(ctx))
+
+

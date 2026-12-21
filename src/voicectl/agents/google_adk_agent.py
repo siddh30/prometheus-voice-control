@@ -24,6 +24,7 @@ os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 from google.adk.agents import Agent
 from google.adk.models.lite_llm import LiteLlm  # noqa: F401
 from voicectl.agents import site_skills
+from voicectl.core.documents import DocumentError, Documents, documents_dir
 from voicectl.agents.qwen_toolcalls import QwenLiteLlm, strip_markup
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
@@ -133,6 +134,7 @@ class PrometheusBrowserAgent:
         self._repeats = 0
         self._steps_used = 0
         self._big_request = False
+        self.documents = Documents(documents_dir(memory), memory)   # files the user gave Prometheus (core/documents.py)
         self.site_skills = site_skills.load()     # prompts/sites/*.md, added only where they apply
         self._skills_given: set[str] = set()       # per session: each site's notes are given once
         self._current_plan: Plan | None = None  # Current plan being executed
@@ -531,6 +533,14 @@ class PrometheusBrowserAgent:
             except Exception as e:
                 return self._fail_step(step_text, e)
 
+        async def read_document(name: str) -> str:
+            """Read the full text of a document the user gave you (their resume, notes, a brief), by the name listed
+            under "Documents the user gave you", or "resume"."""
+            try:
+                return self.documents.read(name)
+            except DocumentError as e:
+                return f"Failed: {e}"
+
         async def browser_back() -> str:
             """Go back in history."""
             step_text = "go back"
@@ -599,6 +609,7 @@ class PrometheusBrowserAgent:
             FunctionTool(func=browser_type),
             FunctionTool(func=browser_scroll),
             FunctionTool(func=browser_find),
+            FunctionTool(func=read_document),
             FunctionTool(func=browser_back),
             FunctionTool(func=browser_forward),
             FunctionTool(func=browser_screenshot),
@@ -862,7 +873,11 @@ Only return the JSON, no explanation."""
         except Exception:
             facts = ""
         about = f"\n\nWhat you know about the user\n{facts}" if facts else ""
-        return base + about
+        try:
+            docs = self.documents.describe()
+        except Exception:
+            docs = ""
+        return base + about + (f"\n\n{docs}" if docs else "")
 
     def _system_prompt(self) -> str:
         base = (ROOT / "prompts" / "agent_prompt.txt").read_text()

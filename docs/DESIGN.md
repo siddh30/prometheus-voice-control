@@ -167,6 +167,7 @@ widget builds commands only through `Command` in `Protocol.swift`, and a test fa
 | `key` | `name`, `down` | A hotkey seen by the app (Ctrl+F9 / Ctrl+F10 / Esc). The app owns the macOS permissions. |
 | `approval` | `approved` | The answer to an approval question (Approve / Deny buttons). |
 | `feedback` | `rating`, `note`? | Thumbs `up` / `down` on the latest run, with an optional note. Saved, and later runs learn from it (every mode). |
+| `document` | `path` | A file the user gives Prometheus (dropped on the widget or the Dock icon, or Dock menu "Add a document…"). Read on the Mac (PDF, scans and images by text recognition, Word, Excel, PowerPoint, text, anything Quick Look previews), summarised by the local model, kept under `data/documents/`; a resume also becomes the `resume_summary` fact. |
 | `input_result` | `id` | The app's answer to an `input_request`: a screenshot, or a click / key press done. |
 
 ### Daemon to front end: events

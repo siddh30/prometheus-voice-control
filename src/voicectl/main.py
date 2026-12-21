@@ -10,6 +10,7 @@ from voicectl.core.events import EventBus
 from voicectl.core.feedback import FeedbackLog
 from voicectl.core.learnings import LearningStore
 from voicectl.core.maintenance import Maintenance
+from voicectl.core.documents import DocumentError, Documents, documents_dir, local_model_ask
 from voicectl.core.memory import shared_memory
 from voicectl.core.session import SessionManager, State
 from voicectl.api import Control
@@ -91,6 +92,22 @@ async def run() -> None:
         log.info("%s", await maint.new_conversation(forget_conversation))
 
     control.on("voice", lambda cmd: speaker.set_voice(cmd["on"]))
+
+    documents = Documents(documents_dir(shared_memory(ctx.shared)), shared_memory(ctx.shared), local_model_ask(config))
+
+    @control.on("document")
+    async def _document(cmd) -> None:
+        """A file dropped on the widget or picked from its menu: read it, file it, say what it is."""
+        name = Path(cmd["path"]).name
+        bus.publish("notice", text=f"Reading {name}...")
+        try:
+            doc = await documents.add(cmd["path"])
+        except DocumentError as e:
+            bus.publish("notice", text=str(e))
+            return
+        pages = f", {doc.pages} page{'s' if doc.pages != 1 else ''}" if doc.pages else ""
+        what = "your resume" if doc.kind == "resume" else f"'{doc.title}'"
+        bus.publish("notice", text=f"Added {what}{pages}. I'll use it from now on.")
 
     outcomes = LearningStore.beside(shared_memory(ctx.shared))           # what the thumbs teach: followed by every later run, in every mode
     feedback = FeedbackLog(bus, Path(shared_memory(ctx.shared).path).with_name("feedback.jsonl"),    # thumbs up / down, every mode

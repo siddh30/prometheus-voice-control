@@ -3,7 +3,7 @@ import Foundation
 /// Everything the widget can say to the daemon, in one place. The names are the daemon's command names
 /// (voicectl/api/protocol.py); a Python test fails if the two lists ever differ.
 enum CommandName: String, CaseIterable {
-    case text, input_mode, voice, newchat, fresh, maintenance, key, approval, input_result, feedback
+    case text, input_mode, voice, newchat, fresh, maintenance, key, approval, input_result, feedback, document
 }
 
 enum Command {
@@ -17,6 +17,7 @@ enum Command {
     case approval(Bool)
     case inputResult(id: String, fields: [String: Any])
     case feedback(rating: String, note: String)
+    case document(path: String)        // a file the user gives Prometheus: read, summarised, used from then on
 
     var payload: [String: Any] {
         switch self {
@@ -29,6 +30,7 @@ enum Command {
         case .key(let name, let down): return ["type": CommandName.key.rawValue, "name": name, "down": down]
         case .approval(let ok): return ["type": CommandName.approval.rawValue, "approved": ok]
         case .feedback(let rating, let note): return ["type": CommandName.feedback.rawValue, "rating": rating, "note": note]
+        case .document(let path): return ["type": CommandName.document.rawValue, "path": path]
         case .inputResult(let id, let fields):
             return fields.merging(["type": CommandName.input_result.rawValue, "id": id]) { _, new in new }
         }

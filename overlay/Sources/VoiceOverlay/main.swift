@@ -171,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Right-click the Dock icon for these.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m = NSMenu()
+        m.addItem(withTitle: "Add a document… (resume, notes, any file)", action: #selector(addDocumentMenu), keyEquivalent: "").target = self
         m.addItem(withTitle: "Open Phoenix traces", action: #selector(openPhoenix), keyEquivalent: "").target = self
         m.addItem(withTitle: "Restart voice daemon", action: #selector(restartDaemon), keyEquivalent: "").target = self
         m.addItem(withTitle: model.voiceOn ? "Voice replies: on (click for text only)" : "Text only (click to hear replies)", action: #selector(toggleVoiceMenu), keyEquivalent: "").target = self
@@ -181,6 +182,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(withTitle: "Refresh the widget", action: #selector(refreshMenu), keyEquivalent: "").target = self
         m.addItem(withTitle: "Reset widget position", action: #selector(resetPos), keyEquivalent: "").target = self
         return m
+    }
+    /// Files for Prometheus to read and keep (daemon: core/documents.py). Three ways in: this Dock menu item, dropping
+    /// files on the Dock icon, or dropping them on the widget's card.
+    @objc func addDocumentMenu() {
+        let panel = NSOpenPanel()
+        panel.title = "Give Prometheus a document"
+        panel.message = "A resume, notes, a PDF, a photo of a page, a spreadsheet: Prometheus reads it on this Mac and uses it from now on."
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK { addDocuments(panel.urls) }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) { addDocuments(urls) }      // dropped on the Dock icon
+    func addDocuments(_ urls: [URL]) {
+        for u in urls where u.isFileURL { model.send(.document(path: u.path)) }
     }
     @objc func openPhoenix() { NSWorkspace.shared.open(URL(string: "http://localhost:6006")!) }
     @objc func toggleVoiceMenu() { model.toggleVoice() }

@@ -16,6 +16,7 @@ COMMANDS: dict[str, dict[str, tuple[type, bool]]] = {
     "approval":     {"approved": (bool, True)},                  # answer to an approval request
     "feedback":     {"rating": (str, True), "note": (str, False)},  # thumbs up / down on the latest run, with an optional note
     "input_result": {"id": (str, True)},                         # the app's answer to an input_request (screenshot, click, keys)
+    "document":     {"path": (str, True)},                       # a file the user gave Prometheus (dropped on the widget or picked)
 }
 
 INPUT_MODES = ("typed", "voice")
