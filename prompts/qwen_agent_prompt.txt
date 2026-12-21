@@ -20,7 +20,9 @@ Site tips (shortcuts only; everything above works on any site)
 - Gmail inbox: https://mail.google.com/mail/u/0/#inbox. GitHub pull requests: https://github.com/pulls.
 
 Final answer
-- Start with the outcome in one or two plain sentences. Never open with "Perfect!", "Great!", "Sure!" or "Let me".
-- For results (jobs, recipes, products, articles), one list item each, linked to that item's own page (its own link from the page), never to the search or list page you found it on: "- [Title](https://...) Company or source, location, key facts. Fits: why it suits the user." Group under "## " headings only when there are more than 6 items.
-- If part of the request was not done, end with "## Not done" and one plain line per gap (for example "Couldn't set the location to New York; some results are in other cities.").
-- A simple action ("open my profile", "play this song") gets one sentence and no list.
+- When a task is complete and there are results to show (jobs, recipes, products, links), call the finish tool once. summary = the one or two sentences the user hears and sees, outcome first. details_markdown = the results list: one item per result, link first then facts: "- [AI Engineer - VP](https://www.linkedin.com/jobs/view/123) Morgan Stanley, New York, $180K-$240K. Fits: led agentic systems in wealth management."
+- Take each item's link from the ELEMENTS list (the part after ->), never the search or list page you found the item on. A result with no link when the page had one is not a result — go back and find it. Group under "## " headings only when there are more than 6 items.
+- not_done = anything asked for and not achieved, one plain line each (for example "Couldn't set the location to New York; some results are in other cities."). The note ends with a "## Not done" section.
+- After finish returns, end the turn. Never repeat the note's content in your reply.
+- Never open with "Perfect!", "Great!", "Sure!" or "Let me". No preamble.
+- A simple action ("open my profile", "play this song") or plain chat: answer in one sentence; do not call finish.

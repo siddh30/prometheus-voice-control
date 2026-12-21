@@ -125,6 +125,12 @@ class PrometheusBrowserAgent:
         self.task = ""
         self.last_step = ""
         self.last_plan: list[str] = []
+        # Hand-off 1f: the finish tool publishes the sticky note itself and
+        # sets note_published so modes/prometheus.py skips its automatic
+        # note (there is never a second one). Both reset at the start of
+        # every stream_turn.
+        self.note_published = False
+        self._finish_summary = ""
         self._dead_ends: list[tuple[str, str, str]] = []
 
         self._setup_litellm()
@@ -481,6 +487,24 @@ class PrometheusBrowserAgent:
                 self._step(step_text, "failed")
                 return b""
 
+        async def finish(summary: str, title: str = "", details_markdown: str = "", not_done: str = "") -> str:
+            """Publish the finished task's results as a sticky note. Call this ONCE at the end of a task that produced results (jobs, recipes, products, links). Plain chat answers and simple actions do not use it."""
+            markdown = details_markdown.strip()
+            if not_done.strip():
+                section = "## Not done\n" + not_done.strip()
+                markdown = f"{markdown}\n\n{section}" if markdown else section
+            self._finish_summary = summary.strip()
+            if not markdown:
+                # Nothing to show on a note: the summary alone is the answer.
+                return ("Nothing to publish on a note. End the turn and say "
+                        "the summary to the user.")
+            note_title = (title.strip() or self._card_task or self.task
+                          or "Result").strip()[:80]
+            self.bus.publish("note", title=note_title, markdown=markdown)
+            self.note_published = True
+            return ("Note published. End the turn now; do not repeat the "
+                    "note's content.")
+
         return [
             FunctionTool(func=plan),
             FunctionTool(func=browser_goto),
@@ -491,6 +515,7 @@ class PrometheusBrowserAgent:
             FunctionTool(func=browser_back),
             FunctionTool(func=browser_forward),
             FunctionTool(func=browser_screenshot),
+            FunctionTool(func=finish),
         ]
 
     async def _create_agent(self) -> Agent:
@@ -871,6 +896,10 @@ Only return the JSON, no explanation."""
                 self.milestones.start(text)            # the goals, planned in the background
         self._in_plan = False
         self._last_failure = None
+        # Hand-off 1f: a note from a previous turn must not suppress this
+        # turn's answer; finish() sets note_published again when it runs.
+        self.note_published = False
+        self._finish_summary = ""
         
         # Clear approval memory for new turn
         self._denied_actions.clear()
@@ -913,6 +942,12 @@ Only return the JSON, no explanation."""
                 if event.content and event.content.parts:
                     for part in event.content.parts:
                         if part.text:
+                            if self._finish_summary:
+                                # The model is talking after calling
+                                # finish(): the summary is the answer
+                                # (hand-off 1f); repeating the note's
+                                # content is never wanted.
+                                continue
                             self._block_ids += 1
                             yield TextStart(self._block_ids)
                             yield TextDelta(self._block_ids, part.text)
@@ -946,6 +981,11 @@ Only return the JSON, no explanation."""
                 final = (f"I kept failing at {what}, so I stopped. "
                          f"Say 'new session' to try something else.")
                 self.bus.publish("notice", text=final)
+            elif self._finish_summary:
+                # The model called finish(summary=...): the summary IS the
+                # answer (hand-off 1f). Trailing chatter or an empty last
+                # event must not replace it.
+                final = self._finish_summary
             elif events:
                 last_event = events[-1]
                 if last_event.content and last_event.content.parts:
@@ -978,6 +1018,16 @@ Only return the JSON, no explanation."""
 
             # Strip any leaked reasoning text
             final = self._strip_reasoning(final)
+
+            if self._finish_summary and not failure_stop:
+                # finish() was called: the summary is what the user hears
+                # and sees (hand-off 1f). Speak it as its own block so the
+                # outcome is never lost to an empty last event (the item-1c
+                # class of bug).
+                self._block_ids += 1
+                yield TextStart(self._block_ids)
+                yield TextDelta(self._block_ids, final)
+                yield TextEnd(self._block_ids)
 
             if publish_result:
                 self.bus.publish("result", text=final)

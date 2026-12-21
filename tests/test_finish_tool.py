@@ -1,0 +1,180 @@
+"""Hand-off item 1f: the finish tool.
+
+The widget side (note window, the note event, the voice mode's automatic
+note) was built by Claude in 93fe46d. This is the agent side the hand-off
+requires:
+
+1. finish(summary, title, details_markdown, not_done) publishes ONE note
+   event: details_markdown, with not_done appended as a final "## Not
+   done" section when given. The event must honour the contract in
+   api/events.py.
+2. summary becomes the turn's final text — and is spoken even if the
+   model says nothing after the tool call (the item-1c class of bug).
+   Trailing chatter after finish() is never spoken or shown.
+3. note_published is set so modes/prometheus.py skips its automatic note
+   (there is never a second one) and is reset at the start of every
+   stream_turn.
+
+The stream_turn tests use a fake runner that does what the real ADK runner
+does when the model calls finish: run the REAL tool, then yield the
+model's last message (B8: make the fake do what the real thing does).
+"""
+
+from __future__ import annotations
+
+import pytest
+from google.adk import Event
+from google.genai import types
+
+from test_tool_error_handling import FakeBrowser, make_agent, tool
+from voicectl.agents.google_adk_agent import Finished, TextDelta
+from voicectl.api.events import validate_event
+
+
+def _event(text: str | None = None):
+    parts = [types.Part(text=text)] if text is not None else []
+    return Event(content=types.Content(role="model", parts=parts),
+                 turn_complete=True)
+
+
+def _runner_calling_finish(agent, summary, tail_text=None,
+                           details_markdown="- [Role](https://x/job/1) ACME, NYC. Fits: X."):
+    """Fake ADK runner: calls the real finish tool (with results to show),
+    then yields the model's last message (None -> an empty last event, the
+    1c failure shape)."""
+    finish = tool(agent, "finish")
+
+    class Runner:
+        async def run_async(self, **kwargs):
+            await finish(summary=summary, details_markdown=details_markdown)
+            yield _event(tail_text)
+    return Runner()
+
+
+def _patch_session(agent, runner):
+    async def fake_ensure():
+        return runner, "sid"
+    agent._ensure_session = fake_ensure
+
+
+async def _collect(agent, text):
+    finals, deltas = [], []
+    async for ev in agent.stream_turn(text):
+        if isinstance(ev, Finished):
+            finals.append(ev.text)
+        elif isinstance(ev, TextDelta):
+            deltas.append(ev.text)
+    return finals, deltas
+
+
+# ------------------------------------------------- the note event itself
+
+@pytest.mark.asyncio
+async def test_finish_publishes_one_note_event(tmp_path):
+    """The hand-off's format: one list item per result, link first, and the
+    gaps under a final '## Not done' section."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    finish = tool(agent, "finish")
+    out = await finish(
+        summary="I found 13 matching roles.",
+        title="LinkedIn jobs",
+        details_markdown="- [AI Engineer - VP](https://www.linkedin.com/jobs/view/123) "
+                         "Morgan Stanley, New York. Fits: agentic systems.",
+        not_done="Couldn't set the location to New York; some results are in Seattle.",
+    )
+    notes = [d for t, d in events if t == "note"]
+    assert len(notes) == 1, "finish must publish exactly one note event"
+    md = notes[0]["markdown"]
+    assert md.startswith("- [AI Engineer - VP](https://www.linkedin.com/jobs/view/123)")
+    assert "## Not done\nCouldn't set the location to New York" in md
+    assert notes[0]["title"] == "LinkedIn jobs"
+    assert validate_event("note", notes[0]) is None, "the note must honour the event contract"
+    assert agent.note_published is True, "the voice mode must skip its automatic note"
+    assert "Note published" in out
+
+
+@pytest.mark.asyncio
+async def test_finish_without_not_done_has_no_section(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    finish = tool(agent, "finish")
+    await finish(summary="Done.", details_markdown="- item one\n- item two")
+    notes = [d for t, d in events if t == "note"]
+    assert len(notes) == 1
+    assert notes[0]["markdown"] == "- item one\n- item two"
+    assert "Not done" not in notes[0]["markdown"]
+
+
+@pytest.mark.asyncio
+async def test_finish_title_falls_back_to_the_card_task(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    agent._card_task = "Find me jobs on LinkedIn"
+    finish = tool(agent, "finish")
+    await finish(summary="Done.", details_markdown="- item")
+    notes = [d for t, d in events if t == "note"]
+    assert notes[0]["title"] == "Find me jobs on LinkedIn"
+
+
+@pytest.mark.asyncio
+async def test_finish_with_nothing_to_publish_does_not_publish_a_note(tmp_path):
+    """No fake success (A7): with no details and no gaps there is no note,
+    and the tool says so."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    finish = tool(agent, "finish")
+    out = await finish(summary="It is done.")
+    assert not [d for t, d in events if t == "note"]
+    assert agent.note_published is False
+    assert "Nothing to publish" in out
+
+
+# --------------------------------------- summary is the final text, spoken
+
+@pytest.mark.asyncio
+async def test_summary_is_the_final_text_and_is_spoken(tmp_path):
+    """The summary overrides trailing chatter; the chatter is not spoken
+    (the model repeating the note after finish is never wanted)."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    summary = "I found 13 matching roles."
+    _patch_session(agent, _runner_calling_finish(
+        agent, summary, "Perfect! Here you go:"))
+
+    finals, deltas = await _collect(agent, "find me jobs on LinkedIn")
+
+    assert finals == [summary], f"the summary must be the final text, got {finals}"
+    assert deltas == [summary], "the summary must be spoken, nothing else"
+    assert any(t == "note" for t, _ in events)
+    assert agent.note_published is True
+
+
+@pytest.mark.asyncio
+async def test_summary_is_spoken_even_if_the_model_says_nothing_after_finish(tmp_path):
+    """The 1c failure shape: the last event has no text. The summary must
+    still be spoken — the user is never left in silence after a finished
+    task."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    summary = "I found 13 matching roles."
+    _patch_session(agent, _runner_calling_finish(agent, summary, None))
+
+    finals, deltas = await _collect(agent, "find me jobs")
+
+    assert finals == [summary]
+    assert deltas == [summary], "an empty last event must not leave the user in silence"
+
+
+@pytest.mark.asyncio
+async def test_note_published_resets_at_the_start_of_each_turn(tmp_path):
+    """A note from a previous turn must not suppress the next turn's
+    answer (the hand-off's hook: reset at the start of stream_turn)."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+
+    _patch_session(agent, _runner_calling_finish(agent, "Done."))
+    await _collect(agent, "find jobs")
+    assert agent.note_published is True
+
+    class PlainRunner:
+        async def run_async(self, **kwargs):
+            yield _event("Sure, opening it now.")
+    _patch_session(agent, PlainRunner())
+    finals, deltas = await _collect(agent, "open my profile")
+    assert agent.note_published is False, \
+        "a fresh turn must not inherit the previous turn's note flag"
+    assert finals == ["Sure, opening it now."]
