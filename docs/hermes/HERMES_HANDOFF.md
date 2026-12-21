@@ -20,7 +20,7 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
 - The overlay builds again (Claude fixed `scripts/build_app.sh`; the old "overlay does not build" notes are outdated).
 
 ## Open work for you, in priority order
-### 1. The plan fails at step 1 on every request (blocker)
+### 1. The plan fails at step 1 on every request (FIXED in 784ebfe, verified on the Air)
 - **Symptom:** "Order me a pizza on google.com" produces a 14-step plan and stops with
   `Expected 'Google search page with search bar' not found after goto`. Screenshot: `docs/images/plan-step-failure.png`.
 - **Log (daemon.log, 18:09:51 to 18:09:58):** `step {'text': 'goto: https://www.google.com'}` then `StepFailure` raised in
@@ -37,7 +37,7 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
      really missing must still fail. Existing tests: `tests/` (run `scripts/dev.sh test`).
 - **Do not** weaken the approval gate or the safety checks to make the step pass.
 
-### 1a. One failed browser step ends the whole turn (blocker, found on the MacBook Air, release v2)
+### 1a. One failed browser step ends the whole turn (FIXED in 1a5da85, verified on the Air)
 - **Symptom:** "get me a pizza" ran goto Google, type "pizza recipe" (approved), goto a recipe page, scroll, then
   `click: Jump to recipe section` failed and the turn stopped with `Error: No such element; call browser_read again.`
 - **Log (daemon.log, 19:15:39 to 19:15:54):** `LookupError: No such element; call browser_read again.` raised from
@@ -59,6 +59,35 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
   4. Tests: a tool whose backend raises returns a "Failed: ..." string and the turn continues; the step is marked failed.
 - Related: when the turn does end on an error, the user hears nothing useful. Make the spoken/final text say what failed.
 
+### 1b. Clicks fail on most real sites: element numbers vanish after the page re-renders (blocker, Air, release v3)
+- **Symptom:** "open google.com and give me the recipe for a pizza" (daemon.log 20:00:56 to 20:01:51). The turn no longer
+  dies (1a works), but 4 of 5 clicks failed with `No such element; call browser_read again.`, including clicks made
+  right after a fresh read. The agent wandered across Bing, Simply Recipes, Taste of Home and Allrecipes for 57 s.
+- **Root cause (reproduced by Claude, headless Playwright):** `READ_JS` in `src/voicectl/agents/browser.py` stamps
+  `data-vc="N"` on elements, and `click`/`type` look them up by that attribute. Bing (and other script-heavy pages)
+  re-render after `domcontentloaded` and replace those nodes. On `bing.com/search?q=pizza+recipe` the Simply Recipes result was
+  `[17]` in the read, and 2 s later `[data-vc="17"]` no longer existed, so the click failed. Re-reading does not help
+  for long, because the page keeps changing.
+- **Needed:**
+  1. Keep the last read's element list (tag, label, href, type) in the backend. When `[data-vc=N]` is missing, re-run
+     `READ_JS` and click the element with the same tag+label (+href for links). Raise only if nothing matches.
+  2. Wait for the page to settle before reading (for example `wait_for_load_state("load")` with a short cap, or until the
+     element count stops changing).
+  3. Tests with a fake page that replaces its DOM after load (`scripts/serve_fake_site.py` can serve one).
+  4. Same check for `ChromeBrowser` / `DevToolsBrowser` if they use the same numbering.
+
+### 1c. The run ended with an empty answer (Air, release v3, same run)
+- **Symptom:** after 25 model calls the turn finished with `result {'text': ''}`. It did not hit the 50-event limit or the
+  3-failures cap (neither log line appears). The user saw and heard no final answer to "give me the recipe".
+- **Likely cause:** `stream_turn` takes `final` only from the LAST event's text parts. If Qwen's last message has no
+  text (empty content, or only reasoning), `final` is empty. Not confirmed, because the final event is not logged.
+- **Needed:** log the final event's parts (text length, function calls); fall back to the last non-empty text of the
+  turn; if there is none, say what was done (for example the last page reached) instead of nothing.
+
+### 1d. The plan tool sets the widget to idle while the agent is still working
+- In the same run, the plan tool failed at "Click 'Google Search'" and published `state idle` (20:01:03), while the agent
+  went on for another 48 s. The widget shows idle during real work. Only `stream_turn` should go idle at the end.
+
 ### 2. Everything after step 1 is untested against real pages
 Typing into the search box, clicking results, scrolling and the approval prompts have never run on a live page with Qwen.
 Once item 1 is fixed, give the user a short script of requests to try (search, open a result, a request that needs approval)
@@ -74,6 +103,8 @@ Ask the user to run `scripts/export_context.sh` (prints and copies release, conf
 send a screenshot (see `docs/context/SCREENSHOTS.md`). Do not ask them to paste whole logs.
 
 ## Already done by Claude today (do not redo)
+- `edge-tts` 7.2.8 -> 7.4.2 in `uv.lock`: Microsoft's service rejected the old one with 403, so every reply fell back to
+  the system voice. `av` 19.0.1 (yanked: memory corruption decoding audio) -> 19.1.0.
 - `scripts/build_app.sh` builds with `/usr/bin/swift`; the Swift build works with swiftly first on PATH.
 - `HALLUCINATIONS` in `src/voicectl/stt/openai_api.py` no longer drops transcripts containing `.com` or `www.`.
 - Docs regrouped (see `docs/README.md`); all in-repo paths were rewritten.
