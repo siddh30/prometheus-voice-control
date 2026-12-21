@@ -496,20 +496,28 @@ class PrometheusBrowserAgent:
 
     async def _generate_plan(self, goal: str) -> Plan:
         """Generate a step-by-step plan for the goal using the model."""
-        # Build a prompt asking the model to create a plan
+        # Build a prompt asking the model to create a plan. The "expect" field
+        # is checked as an exact substring of the page text, so the model must
+        # use a short literal (or ""), never a page description (hand-off item
+        # 1: a descriptive expect can never match and failed every step).
         prompt = f"""Create a step-by-step plan for this task: {goal}
 
 Return a JSON object with:
 {{
   "goal": "the goal",
   "steps": [
-    {{"action": "goto", "value": "URL", "expect": "expected text on page"}},
-    {{"action": "click", "target": "element text", "expect": "expected text after click"}},
-    {{"action": "type", "target": "element text", "value": "text to type", "expect": "expected result"}},
+    {{"action": "goto", "value": "URL", "expect": "LITERAL or empty"}},
+    {{"action": "click", "target": "element text", "expect": "LITERAL or empty"}},
+    {{"action": "type", "target": "element text", "value": "text to type", "expect": "LITERAL or empty"}},
     {{"action": "scroll", "value": "down or up", "expect": ""}},
     {{"action": "read", "expect": ""}}
   ]
 }}
+
+RULES for "expect" — it is checked as an EXACT, case-insensitive SUBSTRING of the page text:
+- Use ONE OR TWO WORDS that literally appear on the page. For goto, the site name (e.g. "Google").
+- NEVER describe the page. A sentence like "Google search page with a search bar" never appears verbatim on a page and will fail the step.
+- If you cannot know the exact text, use an empty string "".
 
 Only return the JSON, no explanation."""
 

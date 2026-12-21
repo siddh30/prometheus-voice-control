@@ -128,9 +128,25 @@ class StepExecutor:
                 return await self.browser.press(step.value or "Enter")
         raise StepFailure(f"Unknown action: {step.action}")
 
+    # An expect longer than these limits is treated as a page *description*,
+    # not a literal. A description can never match page text literally, so
+    # verifying it would fail every step (hand-off item 1). We log and skip
+    # verification for descriptions; a short literal that is genuinely missing
+    # still fails.
+    _DESCRIPTIVE_EXPECT_WORDS = 4
+    _DESCRIPTIVE_EXPECT_CHARS = 50
+
     @staticmethod
     def _verify(page_text: str, expect: str) -> bool:
-        if not expect:
+        if not expect or not expect.strip():
+            return True
+        # A sentence-like expect (a page description) can never match page
+        # text literally. Skip verification and log it rather than hard-fail
+        # the step on a malformed expectation.
+        if (len(expect.split()) > StepExecutor._DESCRIPTIVE_EXPECT_WORDS
+                or len(expect) > StepExecutor._DESCRIPTIVE_EXPECT_CHARS):
+            log.warning("Skipping verification: expect is a description, not "
+                        "a literal: %r", expect)
             return True
         return StepExecutor._norm(expect) in StepExecutor._norm(page_text)
 
