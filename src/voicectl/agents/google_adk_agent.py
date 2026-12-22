@@ -260,6 +260,21 @@ class PrometheusBrowserAgent:
         """https://www.simplyrecipes.com/recipes/x -> simplyrecipes.com (what a person would call the page)."""
         return re.sub(r"^https?://(www\.)?", "", url.strip()).split("/")[0] or url
 
+    @staticmethod
+    def _with_find_hint(text: str, page: str) -> str:
+        """After a find, say which clickable element holds the text, so the model acts on it instead of finding again
+        (2026-12-21: it found a job title three times, never clicked or opened it, and gave up)."""
+        head, sep, tail = page.partition("\nELEMENTS:\n")
+        if not sep:
+            return page
+        want = " ".join(text.lower().split())
+        hits = [ln for ln in tail.splitlines() if want in " ".join(ln.lower().split())][:3]
+        if hits:
+            return ("The text is in these clickable elements. Click the index, or for a link use browser_goto on it. "
+                    "Do not find it again:\n" + "\n".join(hits) + "\n\n" + page)
+        return ("The text is on the page but is not in the clickable ELEMENTS list. Do not find it again: scroll a little "
+                "so its link appears, or open the page you need another way.\n\n" + page)
+
     def _same_as_last(self, action: str, page: str) -> str:
         """Tell the model when it repeats the action it just took and the page came back the same: on 2026-12-20 it
         ran the same find three times in a row. Scrolls are exempt (scrolling again moves on)."""
@@ -596,7 +611,7 @@ class PrometheusBrowserAgent:
                 result = self._same_as_last(f"find {text} {getattr(self.browser, 'last_url', '')}", await self.browser.find(text))
                 self._consecutive_failures = 0
                 self._step(step_text, "done")
-                return result
+                return self._with_find_hint(text, result)
             except Exception as e:
                 return self._fail_step(step_text, e)
 

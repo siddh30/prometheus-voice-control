@@ -156,14 +156,22 @@ class Milestones:
             if n in done and item["status"] != "done":
                 item["status"] = "done"
                 changed = True
+        # Goals are in order. If a later goal is done, an earlier one that never got done was bypassed (for example
+        # "Read your profile" when the resume was already known): show it as skipped, not as work still in progress.
+        if done:
+            last = max(done)
+            for n, item in enumerate(self.items, 1):
+                if n < last and item["status"] in ("pending", "in_progress"):
+                    item["status"] = "skipped"
+                    changed = True
         if changed:
             self._advance()
             self._publish()
 
     # ---- card ----
     def _advance(self) -> None:
-        """Exactly one goal is in progress: the first one not done."""
-        current = next((i for i in self.items if i["status"] != "done"), None)
+        """Exactly one goal is in progress: the first one that is neither done nor skipped."""
+        current = next((i for i in self.items if i["status"] not in ("done", "skipped")), None)
         for i in self.items:
             if i["status"] == "in_progress" and i is not current:
                 i["status"] = "pending"
