@@ -231,7 +231,7 @@ final class OverlayModel: ObservableObject {
             flashFor(.done)
         case "note":
             if let md = data["markdown"] as? String, !md.isEmpty {
-                note = NoteData(title: (data["title"] as? String) ?? "", markdown: md)
+                note = NoteData(noteId: (data["id"] as? String) ?? "", title: (data["title"] as? String) ?? "", markdown: md)
             }
         case "approval":
             approval = (data["text"] as? String) ?? "Approve this action?"
@@ -345,14 +345,6 @@ final class OverlayModel: ObservableObject {
 
     /// Files for Prometheus to read and keep: the paperclip opens a file picker (set by the app delegate).
     var pickDocuments: (() -> Void)?
-
-    /// Copy text (a transcript, an answer) to the clipboard.
-    func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        notice = "Copied"
-        clearNotice(after: 1.5)
-    }
 
     var busy: Bool {
         speaking || jobActive || approval != nil || [.listening, .transcribing, .handling, .thinking, .acting].contains(phase)

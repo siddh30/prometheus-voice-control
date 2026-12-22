@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +82,21 @@ BIG_REQUEST = re.compile(r"\b(deep[- ]dive|thorough(ly)?|in[- ]depth|exhaustive(
 ACTION_LEVELS = ("single", "multi", "extended")       # the voice mode's complexity levels that mean "do something"
 NO_TOOL_NUDGE = ("You have not used any tool for this request, so nothing has happened yet. Do it now with the browser "
                  "tools, then answer. Do not describe what you would do.")
+
+
+_NOTHING = {"none", "na", "n a", "nothing", "no", "nil", "nope", "all done", "everything", "none at all", "no gaps"}
+
+
+def clean_not_done(text: str) -> str:
+    """The model sometimes fills not_done with "None." when nothing was missed. Keep only real gaps: drop empty or
+    "none"-like text and any line that says nothing."""
+    keep = []
+    for line in (text or "").splitlines():
+        bare = re.sub(r"[^a-z ]+", " ", line.lower().lstrip("-*\u2022 ")).strip()
+        bare = re.sub(r"\s+", " ", bare)
+        if bare and bare not in _NOTHING:
+            keep.append(line.rstrip())
+    return "\n".join(keep).strip()
 
 
 class PrometheusBrowserAgent:
@@ -159,6 +175,9 @@ class PrometheusBrowserAgent:
         # every stream_turn.
         self.note_published = False
         self._finish_summary = ""
+        # The newest note on screen ({id, title, markdown}). Kept across turns so a follow-up on the same task can
+        # update it in place instead of opening a second note.
+        self._last_note: dict[str, str] | None = None
         self._dead_ends: list[tuple[str, str, str]] = []
 
         self._setup_litellm()
@@ -640,22 +659,28 @@ class PrometheusBrowserAgent:
                 self._step(step_text, "failed")
                 return b""
 
-        async def finish(summary: str, title: str = "", details_markdown: str = "", not_done: str = "") -> str:
-            """Publish the finished task's results as a sticky note. Call this ONCE at the end of a task that produced results (jobs, recipes, products, links). Plain chat answers and simple actions do not use it."""
+        async def finish(summary: str, title: str = "", details_markdown: str = "", not_done: str = "",
+                         update_previous_note: bool = False) -> str:
+            """Publish the finished task's results as a sticky note. Call this ONCE at the end of a task that produced results (jobs, recipes, products, links). Plain chat answers and simple actions do not use it. Set update_previous_note=true only when this request is a small change or addition to the SAME task as your previous note (add details, remove or reorder items); then details_markdown must be the COMPLETE updated note. Leave not_done empty unless something asked for was not achieved."""
             markdown = details_markdown.strip()
-            if not_done.strip():
-                section = "## Not done\n" + not_done.strip()
+            gaps = clean_not_done(not_done)
+            if gaps:
+                section = "## Not done\n" + gaps
                 markdown = f"{markdown}\n\n{section}" if markdown else section
             self._finish_summary = summary.strip()
             if not markdown:
                 # Nothing to show on a note: the summary alone is the answer.
                 return ("Nothing to publish on a note. End the turn and say "
                         "the summary to the user.")
-            note_title = (title.strip() or self._card_task or self.task
+            previous = self._last_note if update_previous_note else None
+            note_title = (title.strip() or (previous or {}).get("title") or self._card_task or self.task
                           or "Result").strip()[:80]
-            self.bus.publish("note", title=note_title, markdown=markdown)
+            note_id = previous["id"] if previous else uuid.uuid4().hex
+            self._last_note = {"id": note_id, "title": note_title, "markdown": markdown}
+            self.bus.publish("note", title=note_title, markdown=markdown, id=note_id)
             self.note_published = True
-            return ("Note published. End the turn now; do not repeat the "
+            return ("Note updated. End the turn now; do not repeat the note's content." if previous else
+                    "Note published. End the turn now; do not repeat the "
                     "note's content.")
 
         return [
@@ -775,6 +800,7 @@ class PrometheusBrowserAgent:
         self._skills_given.clear()
         self._asked_skills.clear()
         self._dead_ends.clear()
+        self._last_note = None
 
     def _recap(self) -> str:
         """A compact memory of the previous conversation."""
@@ -936,7 +962,12 @@ Only return the JSON, no explanation."""
             docs = self.documents.describe()
         except Exception:
             docs = ""
-        return base + about + (f"\n\n{docs}" if docs else "")
+        note = self._last_note
+        prev = (f"\n\nYour previous note (still on the user's screen): \"{note['title']}\"\n{note['markdown'][:6000]}\n"
+                "If the new request is a small change or addition to this same task, call finish with "
+                "update_previous_note=true and details_markdown = the COMPLETE updated note (keep what is still right, "
+                "add or change only what was asked). If it is a different task, leave update_previous_note false.") if note else ""
+        return base + about + (f"\n\n{docs}" if docs else "") + prev
 
     def _system_prompt(self) -> str:
         base = (ROOT / "prompts" / "agent_prompt.txt").read_text()

@@ -11,7 +11,7 @@
    - Find people with a similar background: the same or comparable employer, similar years of experience, the same role family.
    - Record where they moved next: company tier, role, how long they stayed.
    - State the limits plainly: the sample is small, public profiles only, and biased towards people who updated their profile. Record the sample size (N). Never present percentages as facts without N.
-3. **Buckets.** Build three, each with example companies, typical titles and what they ask for:
+3. **Buckets.** Default to the **realistic** bucket only: grounded jobs at the user's real level (years and scope first, title last). Offer stretch or ambitious only when the user asks for them. When building buckets, build three, each with example companies, typical titles and what they ask for:
    - **Realistic:** where comparable peers land.
    - **Stretch:** one tier up.
    - **Ambitious:** the aspirational targets.

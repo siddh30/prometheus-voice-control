@@ -178,3 +178,68 @@ async def test_note_published_resets_at_the_start_of_each_turn(tmp_path):
     assert agent.note_published is False, \
         "a fresh turn must not inherit the previous turn's note flag"
     assert finals == ["Sure, opening it now."]
+
+
+# ------------------------------------------------- "Not done" only when something was not done
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filler", ["None.", "none", "- None", "N/A", "Nothing.", "  "])
+async def test_finish_drops_a_none_like_not_done(tmp_path, filler):
+    """The model wrote not_done="None." and the note showed a '## Not done / None.' section."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    await tool(agent, "finish")(summary="Done.", details_markdown="- item", not_done=filler)
+    md = [d for t, d in events if t == "note"][0]["markdown"]
+    assert "Not done" not in md and md == "- item"
+
+
+@pytest.mark.asyncio
+async def test_finish_keeps_real_gaps_and_drops_the_none_line(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    await tool(agent, "finish")(summary="Done.", details_markdown="- item",
+                                not_done="None\nCouldn't open the second page.")
+    md = [d for t, d in events if t == "note"][0]["markdown"]
+    assert md.endswith("## Not done\nCouldn't open the second page.")
+
+
+# ------------------------------------------------- same task updates the note, a new task opens a new one
+
+@pytest.mark.asyncio
+async def test_update_previous_note_reuses_its_id_and_title(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    finish = tool(agent, "finish")
+    await finish(summary="Found 2.", title="Shortlisted jobs", details_markdown="- job A\n- job B")
+    await finish(summary="Added contacts.", details_markdown="- job A (contact: X)\n- job B (contact: Y)",
+                 update_previous_note=True)
+    notes = [d for t, d in events if t == "note"]
+    assert len(notes) == 2
+    assert notes[0]["id"] == notes[1]["id"], "the follow-up must update the same note"
+    assert notes[1]["title"] == "Shortlisted jobs"
+    assert "contact: X" in notes[1]["markdown"]
+    assert all(validate_event("note", n) is None for n in notes)
+
+
+@pytest.mark.asyncio
+async def test_a_different_task_gets_a_new_note_id(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    finish = tool(agent, "finish")
+    await finish(summary="Jobs.", title="Jobs", details_markdown="- job A")
+    await finish(summary="Recipes.", title="Recipes", details_markdown="- soup")
+    a, b = [d for t, d in events if t == "note"]
+    assert a["id"] != b["id"]
+
+
+@pytest.mark.asyncio
+async def test_update_flag_without_a_previous_note_is_just_a_new_note(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    await tool(agent, "finish")(summary="Jobs.", title="Jobs", details_markdown="- job A", update_previous_note=True)
+    notes = [d for t, d in events if t == "note"]
+    assert len(notes) == 1 and notes[0]["id"]
+
+
+def test_the_previous_note_is_shown_to_the_model_so_it_can_extend_it(tmp_path):
+    agent, _ = make_agent(tmp_path, FakeBrowser())
+    assert "still on the user's screen" not in agent._qwen_instruction()
+    agent._last_note = {"id": "n1", "title": "Shortlisted jobs", "markdown": "- job A"}
+    text = agent._qwen_instruction()
+    assert "still on the user's screen" in text and "Shortlisted jobs" in text and "- job A" in text
+    assert "update_previous_note=true" in text

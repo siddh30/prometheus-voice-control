@@ -5,6 +5,9 @@ import SwiftUI
 /// on screen until you close it. The daemon sends it as a `note` event {title, markdown}.
 struct NoteData: Identifiable, Equatable {
     let id = UUID()
+    /// The daemon's id for this note. The same id means "an update to that note" (it is changed in place); a different
+    /// id, or none, is a new note that opens beside the old one.
+    var noteId = ""
     var title: String
     var markdown: String
     var date = Date()
@@ -224,19 +227,35 @@ final class NotePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// One live note (replaced by the next answer) plus any you pinned (they stay until you close them).
+/// Notes on screen. A note with the id of one already open updates that note in place; any other note opens a new window
+/// and the older ones stay (the previous live note is kept as if pinned) until you close them. At most `maxOpen` stay.
 @MainActor
 final class NoteWindows {
     private var current: (panel: NotePanel, state: NoteState)?
     private var pinned: [NotePanel] = []
+    private var states: [ObjectIdentifier: NoteState] = [:]
+    private var order: [NotePanel] = []          // oldest first, every open note
     static let size = NSSize(width: 400, height: 480)
+    static let maxOpen = 5
 
     func show(_ note: NoteData) {
-        if let current {
-            current.state.note = note
-            current.state.status = ""
-            current.panel.orderFrontRegardless()
+        // 1. the same task again: update that note where it is
+        if !note.noteId.isEmpty,
+           let panel = order.first(where: { states[ObjectIdentifier($0)]?.note.noteId == note.noteId }),
+           let state = states[ObjectIdentifier(panel)] {
+            state.note = note
+            state.status = ""
+            panel.orderFrontRegardless()
             return
+        }
+        // 2. a different task: the live note stays on screen; the new one opens beside it
+        if let cur = current {
+            cur.state.pinned = true
+            pinned.append(cur.panel)
+            current = nil
+        }
+        while order.count >= Self.maxOpen, let oldest = order.first {
+            if let st = states[ObjectIdentifier(oldest)] { st.onClose() } else { order.removeFirst() }
         }
         let state = NoteState(note)
         let panel = NotePanel(contentRect: NSRect(origin: .zero, size: Self.size),
@@ -250,10 +269,14 @@ final class NoteWindows {
         panel.isMovableByWindowBackground = true
         panel.minSize = NSSize(width: 280, height: 200)
         panel.setFrame(frameForNew(), display: false)
+        states[ObjectIdentifier(panel)] = state
+        order.append(panel)
         state.onClose = { [weak self, weak panel] in
             guard let self, let panel else { return }
             self.remember(panel)
             panel.orderOut(nil)
+            self.states[ObjectIdentifier(panel)] = nil
+            self.order.removeAll { $0 === panel }
             if self.current?.panel === panel { self.current = nil }
             self.pinned.removeAll { $0 === panel }
         }
