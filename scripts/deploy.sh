@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploy the working copy to the live Voice Control app (agent.backend=adk; browser.backend kept if set, else playwright).
+# Deploy the working copy to the live Voice Control app (agent.backend=adk; browser.backend as set in config.yaml, default auto = your real Chrome).
 #
 #   scripts/deploy.sh             the whole thing, end to end:
 #                                 signing certificate (create/trust if needed) -> model server + tunnel if needed
@@ -93,10 +93,11 @@ case "${1:-deploy}" in
     fi
     cp "$CFG" "$CFG.bak"
     set_key "$CFG" agent backend adk
-    # Keep a browser the user chose (chrome = their own Chrome via AppleScript, devtools = chrome-devtools-mcp);
-    # only fall back to playwright when nothing is set. Google shows Playwright's Chromium a robot check.
+    # config.yaml is the same on every Mac and already says what to use (auto = your real Chrome: chrome-devtools-mcp when
+    # installed, else AppleScript). Keep whatever it says; only fill in "auto" when nothing is set.
+    # Google shows Playwright's separate Chromium a robot check, so playwright is never the default.
     BROWSER=$(awk '/^browser:/{b=1;next} b&&/^[^ #]/{b=0} b&&/^  backend:/{print $2; exit}' "$CFG")
-    case "$BROWSER" in chrome|devtools|playwright) ;; *) BROWSER=playwright; set_key "$CFG" browser backend playwright ;; esac
+    case "$BROWSER" in auto|chrome|devtools|playwright) ;; *) BROWSER=auto; set_key "$CFG" browser backend auto ;; esac
     echo "config: agent.backend=adk, browser.backend=$BROWSER  (previous file: $CFG.bak)"
     rc=0; "$SRC/scripts/release.sh" "deploy.sh" || rc=$?
     if [ $rc -eq 3 ]; then                    # release.sh exits 3 when the app is running: it was reopened meanwhile
@@ -106,10 +107,11 @@ case "${1:-deploy}" in
     elif [ $rc -ne 0 ]; then
       exit $rc
     fi
-    # browser.backend=playwright needs Playwright's own Chromium, matching the release's Playwright version. Without it
-    # every browser step fails ("Executable doesn't exist ... ms-playwright"). Does nothing when already downloaded.
-    "$BASE/current/.venv/bin/python" -m playwright install chromium > /dev/null || fail "could not download Playwright's Chromium"
-    ok "Playwright Chromium present"
+    if [ "$BROWSER" = playwright ]; then
+      # Only the playwright backend needs its own Chromium, matching the release's Playwright version.
+      "$BASE/current/.venv/bin/python" -m playwright install chromium > /dev/null || fail "could not download Playwright's Chromium"
+      ok "Playwright Chromium present"
+    fi
     open "$APP"
     echo
     echo "Voice Control is open. Allow Accessibility / Input Monitoring if asked, then test: dictation, Ctrl+F10 (agent), approval Deny/Approve, Esc mid-turn."

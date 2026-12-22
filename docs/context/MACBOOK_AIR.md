@@ -13,9 +13,9 @@ the code was changed there). The Air has its own copy of the repo, its own app a
 | Ignore `*.bak` and `scripts/spark-launcher/` | `.gitignore` | `deploy.sh` leaves `config.yaml.bak`; the launcher lives in its own private repo. |
 | New context docs and `scripts/export_context.sh` | `docs/context/`, `docs/hermes/HERMES_HANDOFF.md` | Hand-off material for Hermes and for this machine. |
 
-**Not changed on purpose:** `config.yaml` is written per machine by `scripts/deploy.sh` (on the mini it now has
-`agent.backend: adk` and `browser.backend: playwright`). Do not copy the mini's `config.yaml` over the Air's, and do not
-commit it unless the user asks.
+**`config.yaml` is the same on every Mac and is committed** (`agent.backend: adk`, `browser.backend: auto` = your real Chrome).
+`deploy.sh` no longer rewrites it. If the Air has local edits from an older `deploy.sh`, run `git checkout config.yaml` before
+`git pull`.
 
 ## 2. Outside the repo (the Air needs these too)
 - **Spark Launcher** now lives in its own private repo, `siddh30/spark-launcher` (the script, an SSH config sample and a README
