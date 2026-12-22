@@ -1,4 +1,4 @@
-"""The checklist card: the plan of a request as 2 to 5 goals a person would recognise, ticked off as they are reached.
+"""The checklist card: the plan of a request as 2 to 4 sub-tasks (outcomes made of several browser actions), ticked off as they are reached.
 
 Why: the card used to show either the plan tool's mechanical steps ("Type 'q'", "Click 'Google Search'") or every
 browser action, scrolls and reads included. The user wants the plan, not the clicks, and wants it to update as each goal
@@ -22,27 +22,30 @@ from collections.abc import Awaitable, Callable
 
 log = logging.getLogger("voicectl.milestones")
 
-PLAN_PROMPT = """Break this request to a browser assistant into the 2 to 5 goals a person would see as progress.
-Each goal: at most 6 words, starts with a verb, about WHAT gets done (for example "Open LinkedIn jobs", "Search VP AI
-roles in New York", "Pick the best matches", "Summarise them for you"). Never mention clicking, scrolling, reading,
-typing or element names. Plan the most direct route a capable person would take: go straight to the page that
-answers the request (a profile, a search, a list sorted the way the request asks) rather than a home page. When the
-request depends on the user's own information on a site (their profile, orders, inbox, history), the first goal opens
-and reads that page (for example "Read your LinkedIn profile"), and later goals use what it says. The last goal
-delivers what was asked for. If the request is a single quick action, return just 1 goal.
+PLAN_PROMPT = """Break this request to a browser assistant into the 2 to 4 SUB-TASKS a person would tick off, in order.
+A sub-task is an outcome that takes several browser actions to reach, not an action: "Get to your LinkedIn profile",
+"Find the roles that fit you", "Shortlist and summarise them". Never a single click, page load, search, filter, scroll,
+read or typed word: searching and filtering for the same results are ONE sub-task ("Find the roles that fit you"), and so
+is opening a site and getting to the right page on it. Each sub-task: at most 6 words, starts with a verb, says what is
+achieved. Plan the most direct route (straight to the page that answers the request). When the request depends on the
+user's own information on a site (their profile, orders, inbox, history), the first sub-task gets to and reads that
+page. The last sub-task delivers what was asked for. If the request is one quick action, return just 1.
+Example for "find me jobs that fit my LinkedIn profile": ["Read your LinkedIn profile", "Find the roles that fit you",
+"Shortlist and summarise them"].
 Request: {request}
 Answer with a JSON array of strings only."""
 
 TRACK_PROMPT = """A browser assistant is working on: {request}
-Goals:
+Sub-tasks, in order:
 {goals}
 What it has done so far (oldest first):
 {steps}
-{final}Which goals are done? A goal is done when the steps or the final answer show it happened: visiting a page
-completes "open" / "read" / "review" / "check" goals for that exact page (a site's home page or feed does not
-complete "open your profile"), a search URL or typed search completes "search" goals, and
-a final answer that lists, compares, matches or summarises results completes those goals.
-Answer with JSON only: {{"done": [goal numbers]}}"""
+{final}Which sub-tasks are done? A sub-task is done only when its OUTCOME has been reached, which usually takes several
+of the steps above, not the first related one: getting to a page completes "get to / open / read" sub-tasks for that
+exact page (a site's home page or feed does not complete "get to your profile"); "find / search" sub-tasks are done
+once the results the request asked for are on screen; "shortlist / compile / summarise" sub-tasks are done when the
+final answer lists, compares or summarises results. Do not mark a sub-task done because its first step happened.
+Answer with JSON only: {{"done": [sub-task numbers]}}"""
 
 Ask = Callable[[str, int], Awaitable[str]]          # (prompt, max_tokens) -> model text
 
@@ -55,9 +58,11 @@ def _json(text: str):
 class Milestones:
     MAX_STEPS = 12
 
-    def __init__(self, ask: Ask, publish: Callable[[list[dict], str], None]) -> None:
+    def __init__(self, ask: Ask, publish: Callable[[list[dict], str], None],
+                 where: Callable[[], str] | None = None) -> None:
         self.ask = ask
         self.publish = publish
+        self.where = where                    # the page the browser is on now; becomes the checkpoint of a finished goal
         self.reset()
 
     def reset(self) -> None:
@@ -67,6 +72,7 @@ class Milestones:
         self._planning: asyncio.Task | None = None
         self._tracking: asyncio.Task | None = None
         self._dirty = False
+        self.checkpoint: dict | None = None   # {"goal", "url"}: the page where the latest goal was reached
 
     # ---- the turn ----
     def start(self, request: str) -> None:
@@ -126,7 +132,7 @@ class Milestones:
         except Exception as e:
             log.info("checklist plan unavailable: %s", e)
             return
-        goals = [str(g).strip().rstrip(".") for g in (goals or []) if str(g).strip()][:5]
+        goals = [str(g).strip().rstrip(".") for g in (goals or []) if str(g).strip()][:4]
         if len(goals) < 2:                             # a single quick action needs no card
             return
         self.items = [{"text": g[:60], "status": "pending"} for g in goals]
@@ -147,15 +153,20 @@ class Milestones:
 
     async def _track(self, final_answer: str = "") -> None:
         goals = "\n".join(f"{n}. {i['text']}" for n, i in enumerate(self.items, 1))
+        url = self.where() if self.where else ""        # taken before the model call, so it is the page the steps ended on
         final = f"Its final answer to the user:\n{final_answer[:1200]}\n" if final_answer else ""
         out = _json(await self.ask(TRACK_PROMPT.format(request=self.request, goals=goals,
                                                        steps="\n".join(self.steps) or "(nothing yet)", final=final), 40))
         done = {int(n) for n in (out or {}).get("done", []) if str(n).isdigit()}
         changed = False
+        newly = []
         for n, item in enumerate(self.items, 1):
             if n in done and item["status"] != "done":
                 item["status"] = "done"
                 changed = True
+                newly.append(n)
+        if newly and url.startswith("http"):
+            self.checkpoint = {"goal": self.items[max(newly) - 1]["text"], "url": url}
         # Goals are in order. If a later goal is done, an earlier one that never got done was bypassed (for example
         # "Read your profile" when the resume was already known): show it as skipped, not as work still in progress.
         if done:

@@ -111,6 +111,7 @@ class PrometheusBrowserAgent:
     # stuck on a dead element gets a clear spoken message instead of looping
     # to the event limit.
     MAX_CONSECUTIVE_FAILURES = 3
+    MAX_RECOVERIES = 2          # times one request may go back to its last checkpoint and try another way
 
     # A plan longer than this is over-planning (hand-off item 3: a "go to a
     # site" request produced a 14-step card with Checkout and delivery-address
@@ -137,7 +138,9 @@ class PrometheusBrowserAgent:
         self._in_plan = False
         self._card_task = ""
         self._last_failure: tuple[str, str] | None = None
-        self.milestones = Milestones(self._ask_small, self._publish_milestones)
+        self.milestones = Milestones(self._ask_small, self._publish_milestones,
+                                     where=lambda: getattr(self.browser, "last_url", "") or "")
+        self._recoveries = 0                    # checkpoint retries used by the current request (at most MAX_RECOVERIES)
         self.played_media = False
         self._block_ids = 0
         self.risk = JevRisk(config.get("agent.risk.threshold", 0.6)) if JevRisk.available() and config.get("agent.risk.enabled", True) else None
@@ -1143,6 +1146,7 @@ Only return the JSON, no explanation."""
         complexity: str = "",
         publish_result: bool = True,
         _retried: bool = False,
+        _retry_prompt: str = "",
     ) -> AsyncIterator[TextStart | TextDelta | TextEnd | Finished]:
         """One user request. Yields the model's words as they stream."""
         if text.lower().strip(" .!?") in RESET_PHRASES:
@@ -1198,6 +1202,8 @@ Only return the JSON, no explanation."""
         self._last_action = self._last_page = None
         self._repeats = 0
         self._seen = {}
+        if not _retried:
+            self._recoveries = 0
         if not _retried and (answering or len(text.split()) > 3 or not self._card_task):
             self._steps_used = 0                       # a follow-up ("yes", "go on") keeps the same budget
             self._big_request = self._is_big_request(text, complexity)
@@ -1230,7 +1236,7 @@ Only return the JSON, no explanation."""
                     prompt = f"{prompt}\n\n{notes}"
                 self._pending_question = ""
             if _retried:
-                prompt = NO_TOOL_NUDGE
+                prompt = _retry_prompt or NO_TOOL_NUDGE
 
             user_message = types.Content(role="user", parts=[types.Part(text=prompt)])
 
@@ -1295,6 +1301,28 @@ Only return the JSON, no explanation."""
                                 self._consecutive_failures)
                     failure_stop = True
                     break
+
+            if failure_stop and self._recoveries < self.MAX_RECOVERIES:
+                # Do not give up at the first dead end: go back to the page where the last finished goal was reached
+                # and let the model take a different route to the next one (same session, same checklist, same budget).
+                cp = self.milestones.checkpoint
+                if cp and cp["url"].startswith("http"):
+                    failed = self.last_step or "the last step"
+                    try:
+                        await self.browser.goto(cp["url"])
+                    except Exception as e:
+                        log.warning("could not go back to the checkpoint %s: %s", cp["url"], e)
+                    else:
+                        self._recoveries += 1
+                        log.warning("retrying from the checkpoint '%s' (%s), recovery %d", cp["goal"], cp["url"], self._recoveries)
+                        self.bus.publish("notice", text=f"That didn't work. Going back to \"{cp['goal']}\" and trying another way.")
+                        msg = (f"Continue the same task. Your last approach failed repeatedly at: {failed}. You are back at the "
+                               f"page where \"{cp['goal']}\" was done: {cp['url']}. Do NOT repeat that step. Reach the next goal "
+                               "a different way (for example open an item by its link from ELEMENTS with browser_goto, change the "
+                               "search URL, or scroll to load more). If nothing works, say plainly what you could not do.")
+                        async for ev in self.stream_turn(text, context, "", complexity, publish_result, _retried=True, _retry_prompt=msg):
+                            yield ev
+                        return
 
             if held_back:
                 log.warning("action request answered without using a tool; nudging once")
