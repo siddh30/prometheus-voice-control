@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploy the working copy to the live Voice Control app (agent.backend=adk; browser.backend as set in config.yaml, default auto = your real Chrome).
+# Deploy the working copy to the live Voice Control app (agent.backend=adk; browser.backend as set in config.yaml, default chrome = your real Chrome, no prompts).
 #
 #   scripts/deploy.sh             the whole thing, end to end:
 #                                 signing certificate (create/trust if needed) -> model server + tunnel if needed
@@ -93,11 +93,11 @@ case "${1:-deploy}" in
     fi
     cp "$CFG" "$CFG.bak"
     set_key "$CFG" agent backend adk
-    # config.yaml is the same on every Mac and already says what to use (auto = your real Chrome: chrome-devtools-mcp when
-    # installed, else AppleScript). Keep whatever it says; only fill in "auto" when nothing is set.
+    # config.yaml is the same on every Mac and already says what to use (chrome = your real Chrome via AppleScript, which
+    # never shows the "Allow remote debugging?" dialog). Keep whatever it says; only fill in "chrome" when nothing is set.
     # Google shows Playwright's separate Chromium a robot check, so playwright is never the default.
     BROWSER=$(awk '/^browser:/{b=1;next} b&&/^[^ #]/{b=0} b&&/^  backend:/{print $2; exit}' "$CFG")
-    case "$BROWSER" in auto|chrome|devtools|playwright) ;; *) BROWSER=auto; set_key "$CFG" browser backend auto ;; esac
+    case "$BROWSER" in auto|chrome|devtools|playwright) ;; *) BROWSER=chrome; set_key "$CFG" browser backend chrome ;; esac
     echo "config: agent.backend=adk, browser.backend=$BROWSER  (previous file: $CFG.bak)"
     rc=0; "$SRC/scripts/release.sh" "deploy.sh" || rc=$?
     if [ $rc -eq 3 ]; then                    # release.sh exits 3 when the app is running: it was reopened meanwhile

@@ -105,4 +105,4 @@ memory:
   max_rss_mb: 3500            # if the background process grows past this while idle, it restarts itself
 
 browser:
-  backend: auto                   # auto = your real Chrome (chrome-devtools-mcp if installed, else AppleScript) | devtools | chrome | playwright (separate Chromium: Google blocks sign-in there)
+  backend: chrome                 # chrome = your real Chrome via AppleScript, no prompts (needs View > Developer > Allow JavaScript from Apple Events) | devtools = real clicks but Chrome asks "Allow remote debugging?" on every new connection | auto = devtools if installed else chrome | playwright = separate Chromium (Google blocks sign-in there)
