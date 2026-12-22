@@ -193,14 +193,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Files for Prometheus to read and keep (daemon: core/documents.py). Three ways in: this Dock menu item, dropping
     /// files on the Dock icon, or dropping them on the widget's card.
+    private var documentPicker: NSOpenPanel?
     @objc func addDocumentMenu() {
+        // Never runModal here: the widget floats above normal windows, so a modal picker opened from it could land behind
+        // the app you were using, and an app-modal panel blocks every click on the widget until it is answered.
+        // A picker we lost track of (closed without its completion running, or hidden) must not block every later click.
+        if let open = documentPicker {
+            if open.isVisible { open.orderFrontRegardless(); return }
+            documentPicker = nil
+        }
+        // While Prometheus waits for your answer the type box is open and the widget is the key window. Give the keyboard
+        // back first, or the picker has to take focus from a window that is holding it and never appears.
+        if model.typing { model.typing = false }      // the typingWatch sink resigns key for us
         let panel = NSOpenPanel()
         panel.title = "Give Prometheus a document"
         panel.message = "A resume, notes, a PDF, a photo of a page, a spreadsheet: Prometheus reads it on this Mac and uses it from now on."
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)   // above the widget
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]            // show on the Space you are looking at
+        documentPicker = panel
         NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK { addDocuments(panel.urls) }
+        panel.center()
+        panel.begin { [weak self] response in
+            self?.documentPicker = nil
+            if response == .OK { self?.addDocuments(panel.urls) }
+        }
+        panel.makeKeyAndOrderFront(nil)
     }
     func application(_ application: NSApplication, open urls: [URL]) { addDocuments(urls) }      // dropped on the Dock icon
     func addDocuments(_ urls: [URL]) {

@@ -59,7 +59,6 @@ struct OverlayView: View {
 
             if !model.transcript.isEmpty {
                 CaptionView(text: "“\(model.transcript)”", compact: model.expanded).transition(.opacity)
-                if !model.busy { CopyButton(text: model.transcript, model: model) }
             }
 
             if model.usesMic { VoiceHint(model: model) }
@@ -84,7 +83,10 @@ struct OverlayView: View {
                     .multilineTextAlignment(.center).lineLimit(3).frame(maxWidth: 380)
             }
 
-            if model.expanded { CappedScroll(maxHeight: 320) { AgentPanel(model: model) }.transition(.opacity.combined(with: .move(edge: .bottom))) }
+            // Two different things, two different looks: the work (checklist, steps, approvals) is a dark box; what the agent
+            // says to you (an answer, or a question waiting on you) is its own tinted card with its own Copy.
+            if model.expanded && model.hasWork { CappedScroll(maxHeight: 320) { AgentPanel(model: model) }.transition(.opacity.combined(with: .move(edge: .bottom))) }
+            if model.expanded && !model.visibleResult.isEmpty { ReplyCard(model: model).transition(.opacity.combined(with: .move(edge: .bottom))) }
 
             if model.canRate { FeedbackBar(model: model).transition(.opacity) }
         }
@@ -107,6 +109,11 @@ struct OverlayView: View {
         .animation(.easeInOut(duration: 0.25), value: model.transcript)
         .padding(20)
     }
+}
+
+extension OverlayModel {
+    /// Something to show in the dark work box (the reply has its own card).
+    var hasWork: Bool { !checklist.isEmpty || !plan.isEmpty || !steps.isEmpty || approval != nil }
 }
 
 struct AgentPanel: View {
@@ -170,21 +177,36 @@ struct AgentPanel: View {
                 }
                 .padding(10).background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.07)))
             }
-            if !model.visibleResult.isEmpty {
-                Divider().overlay(.white.opacity(0.1))
-                let body = Text(model.visibleResult).font(.system(size: 12, design: .rounded)).foregroundStyle(.white.opacity(0.92))
-                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                if model.visibleResult.count > 420 {                 // long answers scroll; short ones size to their text
-                    ScrollView { body }.frame(height: 150)
-                } else {
-                    body.fixedSize(horizontal: false, vertical: true)
-                }
-                if !model.busy { HStack { Spacer(); CopyButton(text: model.visibleResult, model: model) } }
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.25)))
+    }
+}
+
+/// What Prometheus says to you: the answer, or a question it is waiting on. Tinted with the state colour so it never
+/// reads as part of the checklist above it.
+struct ReplyCard: View {
+    @ObservedObject var model: OverlayModel
+
+    var body: some View {
+        let asking = model.awaitingReply
+        VStack(alignment: .leading, spacing: 8) {
+            Label(asking ? "PROMETHEUS ASKS" : "PROMETHEUS", systemImage: asking ? "questionmark.bubble" : "text.bubble")
+                .font(.system(size: 9, weight: .bold, design: .rounded)).tracking(1.6)
+                .foregroundStyle(model.palette.a.opacity(0.95))
+            let body = Text(model.visibleResult).font(.system(size: 13, design: .rounded)).foregroundStyle(.white.opacity(0.95))
+                .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            if model.visibleResult.count > 420 {                 // long answers scroll; short ones size to their text
+                ScrollView { body }.frame(height: 150)
+            } else {
+                body.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16).fill(model.palette.a.opacity(0.14)))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(model.palette.a.opacity(0.45), lineWidth: 1))
     }
 }
 
@@ -480,17 +502,3 @@ struct CloseButton: View {
 }
 
 /// Copy a transcript or an answer.
-struct CopyButton: View {
-    let text: String
-    @ObservedObject var model: OverlayModel
-    var body: some View {
-        Label("Copy", systemImage: "doc.on.doc")
-            .font(.system(size: 9, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white.opacity(0.55))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
-            .contentShape(Capsule())
-            .onTapGesture { model.copy(text) }
-            .help("Copy to the clipboard")
-    }
-}
