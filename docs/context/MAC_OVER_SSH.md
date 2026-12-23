@@ -2,7 +2,9 @@
 
 Hermes can run commands on the Mac mini with `ssh mini '<command>'`. The alias lives in the Spark's own `~/.ssh/config`.
 Everything below was run from the Spark on 2026-12-23 unless it says otherwise. Those runs were made by Claude, not by Hermes.
-The MacBook Air is not set up for this yet.
+`ssh air` also reaches the MacBook Air (login and file write checked on 2026-12-23), but only while it is awake and
+on Tailscale. The app is installed there; no copy of this repo was found on it, so the commands below are for the mini.
+The deploy wrapper is on the mini only.
 
 Repo on the Mac: `~/Desktop/automation-handler/speech-to-text-control`. It is the user's working copy: run `git status`
 first, and stop and ask if there are changes you did not make. Edit and commit in your own clone on the Spark, push to
