@@ -169,6 +169,15 @@ never a second one.
   `google_adk_agent.py`; `prompts/qwen_agent_prompt.txt` tells the model when and how to call it. `tests/test_finish_tool.py`
   (7 tests) drives the real tool and the real `stream_turn`. The approval gate and RISKY_WORDS are untouched. The note
   widget and the `note` event were already built by Claude (93fe46d); this only wires the agent into them.
+- **E2E verified on Spark** (Hermes, 2026-12-21): real Qwen via local vLLM + headless Chromium + local job board
+  (`scripts/serve_fake_site.py`), driving `PrometheusBrowserAgent` directly. Results task -> one `note` event with
+  link-first items, `summary` spoken verbatim, no preamble; simple read -> no note (correct); approval gate fired on
+  `browser_type` and the model recovered via a direct URL. Two findings: (a) the note-title fallback cut through a word
+  at 80 chars because the prompt never mentioned `title` — fixed in `f1b33ac` (word-boundary cut + the prompt now tells
+  the model to pass a short title). (b) `browser_type` with `submit=True` always asks approval, even for a harmless
+  search box — that is pre-existing gate design and was NOT changed; the owner should decide whether that friction is
+  wanted. Also: the mini's live app is release **v14** (widget + daemon) and the repo is newer — the live app only gets
+  this code after a deploy, which per `MAC_OVER_SSH.md` always needs the user's go-ahead.
 
 ### 1h. Browser agent: what broke complex requests, and what changed (Claude, 2026-12-21)
 
