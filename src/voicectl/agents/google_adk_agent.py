@@ -172,6 +172,7 @@ class PrometheusBrowserAgent:
         self._repeats = 0
         self._seen: dict[str, int] = {}       # actions taken this request -> times (see _same_as_last)
         self._steps_used = 0
+        self._browser_started_at: float | None = None
         self._big_request = False
         self._asked_user = False              # the last answer was a question to the user (see stream_turn)
         self._pending_question = ""           # a question the app asked before running the agent (_question_first)
@@ -763,14 +764,21 @@ class PrometheusBrowserAgent:
 
         return agent
 
-    # ---- step budget: a request may not wander on and on ----
+    # ---- step + time budget: a request may not wander on and on ----
     # On 2026-12-21 "get all the relevant positions for my profile" opened ten job postings one by one until the
-    # 50-event hard stop. The agent now has a budget of browser steps per request (agent.adk.max_steps, default 15):
-    # it is told when 3 are left, and once it is spent, tools stop running and it is asked for the answer it has.
+    # 50-event hard stop. On 2026-12-23 a LinkedIn job-match run was cut off mid-task at the old 15-step default
+    # and the note came back incomplete. Per request, whichever runs out first forces the answer: small = 25
+    # browser steps / 5 minutes, big = 40 steps / 10 minutes (agent.adk.max_steps / max_browser_seconds and the
+    # *_large keys). The model is told when 3 steps or 1 minute are left.
     def _max_steps(self) -> int:
         if self._big_request:
             return int(self.config.get("agent.adk.max_steps_large", 40) or 40)
-        return int(self.config.get("agent.adk.max_steps", 15) or 15)
+        return int(self.config.get("agent.adk.max_steps", 25) or 25)
+
+    def _max_browser_seconds(self) -> int:
+        if self._big_request:
+            return int(self.config.get("agent.adk.max_browser_seconds_large", 600) or 600)
+        return int(self.config.get("agent.adk.max_browser_seconds", 300) or 300)
 
     @staticmethod
     def _is_big_request(text: str, complexity: str) -> bool:
@@ -780,9 +788,23 @@ class PrometheusBrowserAgent:
             return True
         return any(int(n) > 5 for n in re.findall(r"\b(\d{1,3})\b", text))
 
+    def _budget_scope(self, answering: bool, text: str) -> str:
+        """The request the budget is judged on. A "yes" answer must not shrink
+        the original request ("find me 20 jobs") back to the small budget."""
+        return f"{self._card_task} {text}" if answering and self._card_task else text
+
     def _budget_gate(self, tool, args, tool_context):
         if not tool.name.startswith("browser_"):
             return None
+        if self._browser_started_at is None:
+            self._browser_started_at = time.monotonic()
+        elapsed = time.monotonic() - self._browser_started_at
+        if elapsed > self._max_browser_seconds():
+            log.info("browser-time budget (%d s) used up; asking for the answer",
+                     self._max_browser_seconds())
+            return {"result": ("Not done: this request has used up its browser time. Do not call any more browser "
+                               "tools. Give the final answer now from what you already have (with finish when you "
+                               "have results), and list what you did not get to as not done.")}
         self._steps_used += 1
         if self._steps_used > self._max_steps():
             log.info("step budget (%d) used up; asking for the answer", self._max_steps())
@@ -792,10 +814,20 @@ class PrometheusBrowserAgent:
         return None
 
     def _budget_note(self, tool, args, tool_context, tool_response):
+        if not tool.name.startswith("browser_") or not isinstance(tool_response, dict):
+            return None
+        notes = ""
         left = self._max_steps() - self._steps_used
-        if tool.name.startswith("browser_") and 0 < left <= 3 and isinstance(tool_response, dict):
+        if 0 < left <= 3:
+            notes += (f"(Only {left} browser step{'s' if left > 1 else ''} left "
+                      f"for this request: finish up.)")
+        if self._browser_started_at is not None:
+            secs_left = self._max_browser_seconds() - (time.monotonic() - self._browser_started_at)
+            if 0 < secs_left <= 60:
+                notes += f" (About {int(secs_left)}s of browser time left.)"
+        if notes:
             r = dict(tool_response)
-            r["result"] = f"{r.get('result', '')}\n\n(Only {left} browser step{'s' if left > 1 else ''} left for this request: finish up.)"
+            r["result"] = f"{r.get('result', '')}\n\n{notes}"
             return r
         return None
 
@@ -1219,7 +1251,11 @@ Only return the JSON, no explanation."""
             self._recoveries = 0
         if not _retried and (answering or len(text.split()) > 3 or not self._card_task):
             self._steps_used = 0                       # a follow-up ("yes", "go on") keeps the same budget
-            self._big_request = self._is_big_request(text, complexity)
+            self._browser_started_at = None
+            # Classify the WHOLE request: answering "yes" to "find me 20 jobs"
+            # must not shrink it back to the small budget (2026-12-23: a
+            # LinkedIn job match got the small budget from "Yes, same as before.").
+            self._big_request = self._is_big_request(self._budget_scope(answering, text), complexity)
 
         # Create a task to track this turn for cancellation
         self._current_task = asyncio.current_task()
