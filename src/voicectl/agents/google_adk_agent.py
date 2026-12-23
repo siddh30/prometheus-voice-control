@@ -112,6 +112,15 @@ def _note_title(text: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:.-")
 
 
+def _is_aggregate_note(markdown: str) -> bool:
+    """A note is for SAVING results: a list of 2+ items or a 2+ row comparison
+    table. A single action, single answer or single result is spoken, never
+    noted (2026-12-23: "play a song on YouTube" produced a sticky note)."""
+    items = len(re.findall(r"^\s*(?:[-*+]|\d{1,2}[.)])\s", markdown, re.M))
+    table = len(re.findall(r"^\s*\|.*\|\s*$", markdown, re.M))
+    return items >= 2 or table >= 2
+
+
 class PrometheusBrowserAgent:
     """Browser agent using Google ADK and native browser backends.
 
@@ -693,17 +702,24 @@ class PrometheusBrowserAgent:
 
         async def finish(summary: str, title: str = "", details_markdown: str = "", not_done: str = "",
                          update_previous_note: bool = False) -> str:
-            """Publish the finished task's results as a sticky note. Call this ONCE at the end of a task that produced results (jobs, recipes, products, links). Plain chat answers and simple actions do not use it. Set update_previous_note=true only when this request is a small change or addition to the SAME task as your previous note (add details, remove or reorder items); then details_markdown must be the COMPLETE updated note. Leave not_done empty unless something asked for was not achieved."""
+            """Publish the finished task's results as a sticky note. Call this ONCE at the end of a task that produced
+            a LIST of results to save (top 5/10 matches, a comparison, recipes, products) — a note is a list of 2+
+            items or a table. Plain chat answers, single actions and single results do not use it: answer in one
+            sentence. Set update_previous_note=true only when this request is a small change or addition to the SAME
+            task as your previous note (add details, remove or reorder items); then details_markdown must be the
+            COMPLETE updated note. Leave not_done empty unless something asked for was not achieved."""
+            self._finish_summary = summary.strip()
             markdown = details_markdown.strip()
+            # A note is for saving results: 2+ items or a table. Updating an existing note is always allowed.
+            updating = bool(update_previous_note and self._last_note)
+            if not markdown or (not updating and not _is_aggregate_note(markdown)):
+                # Nothing worth saving on a note: the summary alone is the answer.
+                return ("Nothing to publish on a note. End the turn and say "
+                        "the summary to the user.")
             gaps = clean_not_done(not_done)
             if gaps:
                 section = "## Not done\n" + gaps
                 markdown = f"{markdown}\n\n{section}" if markdown else section
-            self._finish_summary = summary.strip()
-            if not markdown:
-                # Nothing to show on a note: the summary alone is the answer.
-                return ("Nothing to publish on a note. End the turn and say "
-                        "the summary to the user.")
             previous = self._last_note if update_previous_note else None
             note_title = _note_title(title.strip() or (previous or {}).get("title")
                                      or self._card_task or self.task or "Result")

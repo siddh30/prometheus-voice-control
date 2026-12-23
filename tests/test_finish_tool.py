@@ -38,8 +38,9 @@ def _event(text: str | None = None):
 
 
 def _runner_calling_finish(agent, summary, tail_text=None,
-                           details_markdown="- [Role](https://x/job/1) ACME, NYC. Fits: X."):
-    """Fake ADK runner: calls the real finish tool (with results to show),
+                           details_markdown="- [Role](https://x/job/1) ACME, NYC. Fits: X.\n"
+                                            "- [Role](https://x/job/2) Beta, NYC. Fits: Y."):
+    """Fake ADK runner: calls the real finish tool (with a list of results),
     then yields the model's last message (None -> an empty last event, the
     1c failure shape)."""
     finish = tool(agent, "finish")
@@ -79,7 +80,8 @@ async def test_finish_publishes_one_note_event(tmp_path):
         summary="I found 13 matching roles.",
         title="LinkedIn jobs",
         details_markdown="- [AI Engineer - VP](https://www.linkedin.com/jobs/view/123) "
-                         "Morgan Stanley, New York. Fits: agentic systems.",
+                         "Morgan Stanley, New York. Fits: agentic systems.\n"
+                         "- [ML Scientist](https://www.linkedin.com/jobs/view/456) Apple, Cupertino. Fits: GenAI.",
         not_done="Couldn't set the location to New York; some results are in Seattle.",
     )
     notes = [d for t, d in events if t == "note"]
@@ -109,7 +111,7 @@ async def test_finish_title_falls_back_to_the_card_task(tmp_path):
     agent, events = make_agent(tmp_path, FakeBrowser())
     agent._card_task = "Find me jobs on LinkedIn"
     finish = tool(agent, "finish")
-    await finish(summary="Done.", details_markdown="- item")
+    await finish(summary="Done.", details_markdown="- item one\n- item two")
     notes = [d for t, d in events if t == "note"]
     assert notes[0]["title"] == "Find me jobs on LinkedIn"
 
@@ -124,6 +126,55 @@ async def test_finish_with_nothing_to_publish_does_not_publish_a_note(tmp_path):
     assert not [d for t, d in events if t == "note"]
     assert agent.note_published is False
     assert "Nothing to publish" in out
+
+
+@pytest.mark.asyncio
+async def test_a_single_result_is_spoken_not_noted(tmp_path):
+    """2026-12-23: "open YouTube and play a song" produced a sticky note.
+    A single action or a single result is spoken, never noted."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    out = await tool(agent, "finish")(
+        summary="Playing It Depends by Chris Brown.",
+        title="Playing It Depends",
+        details_markdown="- [Chris Brown - It Depends](https://www.youtube.com/watch?v=x) 60M views, 4:34.",
+    )
+    assert not [d for t, d in events if t == "note"]
+    assert agent.note_published is False
+    assert "Nothing to publish" in out
+
+
+@pytest.mark.asyncio
+async def test_a_comparison_table_counts_as_aggregation(tmp_path):
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    out = await tool(agent, "finish")(
+        summary="Here are the best matches.",
+        details_markdown="| Job | Company | Salary |\n|---|---|---|\n| AI Eng | OpenAI | $300K |\n| ML Sci | Apple | $280K |",
+    )
+    assert [d for t, d in events if t == "note"], "a table is a note"
+    assert "Note published" in out
+
+
+@pytest.mark.asyncio
+async def test_updating_an_existing_note_allows_a_single_item(tmp_path):
+    """Shrinking a note to one item is still an update of an existing note."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    finish = tool(agent, "finish")
+    await finish(summary="Two jobs.", details_markdown="- job A\n- job B")
+    out = await finish(summary="One job now.", details_markdown="- job A",
+                       update_previous_note=True)
+    notes = [d for t, d in events if t == "note"]
+    assert len(notes) == 2 and notes[1]["markdown"] == "- job A"
+    assert "Note updated" in out
+
+
+def test_is_aggregate_note_counts_list_items_and_table_rows():
+    from voicectl.agents.google_adk_agent import _is_aggregate_note
+    assert not _is_aggregate_note("- one item")
+    assert not _is_aggregate_note("A single paragraph answer.")
+    assert _is_aggregate_note("- one\n- two")
+    assert _is_aggregate_note("1. first\n2. second")
+    assert _is_aggregate_note("| a | b |\n|---|---|\n| c | d |")
+    assert not _is_aggregate_note("## Heading only\nno list here")
 
 
 # --------------------------------------- summary is the final text, spoken
@@ -187,15 +238,15 @@ async def test_note_published_resets_at_the_start_of_each_turn(tmp_path):
 async def test_finish_drops_a_none_like_not_done(tmp_path, filler):
     """The model wrote not_done="None." and the note showed a '## Not done / None.' section."""
     agent, events = make_agent(tmp_path, FakeBrowser())
-    await tool(agent, "finish")(summary="Done.", details_markdown="- item", not_done=filler)
+    await tool(agent, "finish")(summary="Done.", details_markdown="- item one\n- item two", not_done=filler)
     md = [d for t, d in events if t == "note"][0]["markdown"]
-    assert "Not done" not in md and md == "- item"
+    assert "Not done" not in md and md == "- item one\n- item two"
 
 
 @pytest.mark.asyncio
 async def test_finish_keeps_real_gaps_and_drops_the_none_line(tmp_path):
     agent, events = make_agent(tmp_path, FakeBrowser())
-    await tool(agent, "finish")(summary="Done.", details_markdown="- item",
+    await tool(agent, "finish")(summary="Done.", details_markdown="- item one\n- item two",
                                 not_done="None\nCouldn't open the second page.")
     md = [d for t, d in events if t == "note"][0]["markdown"]
     assert md.endswith("## Not done\nCouldn't open the second page.")
@@ -222,8 +273,8 @@ async def test_update_previous_note_reuses_its_id_and_title(tmp_path):
 async def test_a_different_task_gets_a_new_note_id(tmp_path):
     agent, events = make_agent(tmp_path, FakeBrowser())
     finish = tool(agent, "finish")
-    await finish(summary="Jobs.", title="Jobs", details_markdown="- job A")
-    await finish(summary="Recipes.", title="Recipes", details_markdown="- soup")
+    await finish(summary="Jobs.", title="Jobs", details_markdown="- job A\n- job A2")
+    await finish(summary="Recipes.", title="Recipes", details_markdown="- soup A\n- soup B")
     a, b = [d for t, d in events if t == "note"]
     assert a["id"] != b["id"]
 
@@ -231,7 +282,7 @@ async def test_a_different_task_gets_a_new_note_id(tmp_path):
 @pytest.mark.asyncio
 async def test_update_flag_without_a_previous_note_is_just_a_new_note(tmp_path):
     agent, events = make_agent(tmp_path, FakeBrowser())
-    await tool(agent, "finish")(summary="Jobs.", title="Jobs", details_markdown="- job A", update_previous_note=True)
+    await tool(agent, "finish")(summary="Jobs.", title="Jobs", details_markdown="- job A\n- job A2", update_previous_note=True)
     notes = [d for t, d in events if t == "note"]
     assert len(notes) == 1 and notes[0]["id"]
 
