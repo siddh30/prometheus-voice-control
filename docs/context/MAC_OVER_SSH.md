@@ -11,7 +11,7 @@ first, and stop and ask if there are changes you did not make. Edit and commit i
 ## Testing
 | What | Command, in the repo on the Mac | Notes |
 |---|---|---|
-| Unit tests | `scripts/dev.sh test` | about 50 s; 461 passed |
+| Unit tests | `scripts/dev.sh test tests` | about 50 s; 461 passed. Without `tests` it also collects `scripts/` and shows 4 fixture errors |
 | Agent from text | `PYTHONPATH=src .venv/bin/python scripts/prometheus_cli.py "your request"` | real agent, hidden browser, no mic or speakers |
 | Real Chrome | `PYTHONPATH=src .venv/bin/python scripts/check_chrome.py` | opens and closes one tab in the browser in use: ask first |
 | Swift overlay | `cd overlay && /usr/bin/swift build -c release` | there are no Swift tests: a build only proves it compiles |
