@@ -9,6 +9,7 @@ This file is for Hermes (Qwen4-35B-A3B on a DGX Spark) when the user discusses o
 - `src/voicectl/agents/`: current agent. `browser.py` (tool interface and backends), `chrome.py` (real Chrome via AppleScript, the default), `devtools.py` (Chrome DevTools backend), `screen.py` (screenshots, mouse, keyboard), `runner.py` (the loop).
 - `docs/design/LOCAL_MODEL_PLAN.md` (branch `hermes/local-model-swap`): your own plan for moving Prometheus onto Qwen.
 - `docs/context/MAC_RUNTIME_CONTEXT.md`: **read before any Mac instructions or scripts.** How the app really runs on the Mac (stable vs dev profile, release snapshots, ports, data folders, what not to touch). The user's live app does not contain the new agent code until a release is cut.
+- `docs/context/MAC_OVER_SSH.md`: **read before running anything on the Mac.** How to test, restart and deploy on the Mac mini with `ssh mini`, and what needs the user.
 - `docs/context/FRONTEND_WIDGET_CONTEXT.md`: **read before touching anything the user sees.** What the Swift widget shows, the event and command contract, and where your agent plugs in. The ADK agent does not yet send the events the widget needs (Phase 6, item E).
 - `docs/hermes/HERMES_ENGINEERING_RULES.md`: working rules, with the mistakes seen in review. Read it before every task.
 - `docs/DESIGN.md`: the app's principles. "One brain" now means one agent and one loop with two replaceable model slots (open question E2); keep "everything is a plugin".
@@ -46,7 +47,7 @@ Phase 6 is corrections (open: item E, widget events), Phase 7 is testing on the 
 ## Rules
 - **Commit and push to `single-mode`** (the user's standing instruction; no `hermes/<task>` branches). Never force-push, never rewrite history, and always `git pull --rebase` first so you do not overwrite the user's or Claude's commits. Push only after the full test suite and `scripts/check.sh` pass (paste the output). Never push `.env`, `.claude/settings.json` or anything with secrets.
 - This repo is **public**. Never put personal data in it: no profile, CV, salary or resume content, and no secrets.
-- The app is macOS-only. You can edit the code on the Spark but not run it. Say plainly that Swift, the widget, the voice loop and real-Chrome behaviour are untested. Do not build, release or restart the user's app, and do not touch the Mac's services (see `docs/context/MAC_RUNTIME_CONTEXT.md`).
+- The app is macOS-only. It does not run on the Spark, but you can test it on the Mac mini with `ssh mini` (see `docs/context/MAC_OVER_SSH.md`). Say plainly what you did not test there. Ask the user before every deploy, rollback or restart of their app, and do not touch the Mac's other services (see `docs/context/MAC_RUNTIME_CONTEXT.md`).
 - Before claiming something works, show the command and its output.
 
 ## Feedback from review (Claude, 2026-12-19) — read before every task

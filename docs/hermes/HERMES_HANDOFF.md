@@ -5,7 +5,8 @@ Read `docs/hermes/AGENTS.md`, `docs/hermes/HERMES_GUIDELINES.md`, `docs/hermes/H
 
 ## Who does what
 - **Hermes (Spark, Linux, no display):** all code that is not Mac-specific: the agent, planner, playbook, tools, tests,
-  evaluation set, docs for them. You cannot run the app. Say what is `written, untested`, `ran on the Spark`, or
+  evaluation set, docs for them. Since 2026-12-23 you can also test on the Mac mini over SSH: read
+  `docs/context/MAC_OVER_SSH.md`. Say what is `written, untested`, `ran on the Spark`, or
   `passed on the Mac`.
 - **Claude (Mac mini / MacBook Air):** Swift and the widget, build/deploy/signing scripts, the Mac voice loop and STT,
   real-Chrome behaviour, reading Mac logs, and writing you briefs like this one.
