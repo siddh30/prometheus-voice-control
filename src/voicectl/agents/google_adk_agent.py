@@ -99,6 +99,19 @@ def clean_not_done(text: str) -> str:
     return "\n".join(keep).strip()
 
 
+def _note_title(text: str, limit: int = 80) -> str:
+    """A note title in one line: collapse whitespace and cut at a word
+    boundary, never mid-word (E2E 2026-12-21: the fallback was the raw
+    request cut through a word at 80 chars)."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:.-")
+
+
 class PrometheusBrowserAgent:
     """Browser agent using Google ADK and native browser backends.
 
@@ -691,8 +704,8 @@ class PrometheusBrowserAgent:
                 return ("Nothing to publish on a note. End the turn and say "
                         "the summary to the user.")
             previous = self._last_note if update_previous_note else None
-            note_title = (title.strip() or (previous or {}).get("title") or self._card_task or self.task
-                          or "Result").strip()[:80]
+            note_title = _note_title(title.strip() or (previous or {}).get("title")
+                                     or self._card_task or self.task or "Result")
             note_id = previous["id"] if previous else uuid.uuid4().hex
             self._last_note = {"id": note_id, "title": note_title, "markdown": markdown}
             self.bus.publish("note", title=note_title, markdown=markdown, id=note_id)

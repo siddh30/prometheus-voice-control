@@ -243,3 +243,24 @@ def test_the_previous_note_is_shown_to_the_model_so_it_can_extend_it(tmp_path):
     text = agent._qwen_instruction()
     assert "still on the user's screen" in text and "Shortlisted jobs" in text and "- job A" in text
     assert "update_previous_note=true" in text
+
+
+def test_note_title_cuts_at_a_word_boundary_never_mid_word(tmp_path):
+    """E2E (2026-12-21): the fallback title was the raw request cut through a
+    word at 80 chars. The cut must land between words."""
+    from voicectl.agents.google_adk_agent import _note_title
+    long_task = ("I am looking for Python jobs. The job board is at "
+                 "http://localhost:8765 - find me three Python jobs and tell "
+                 "me about each one, with a link to each job page.")
+    title = _note_title(long_task)
+    assert len(title) <= 80
+    assert not title.endswith(("-", " "))
+    assert long_task.startswith(title) and long_task[len(title)] == " "  # cut landed between words
+    assert _note_title("  Find   me\njobs ") == "Find me jobs"
+    assert _note_title("Short") == "Short"
+
+
+def test_the_prompt_tells_the_model_to_pass_a_note_title():
+    from voicectl.core.config import ROOT
+    text = (ROOT / "prompts/qwen_agent_prompt.txt").read_text()
+    assert "title = a short label for the note" in text
