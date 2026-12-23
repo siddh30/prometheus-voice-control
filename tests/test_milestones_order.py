@@ -108,11 +108,35 @@ async def test_the_plan_is_capped_at_four_subtasks():
 
 
 def test_the_planner_asks_for_outcomes_not_actions():
-    from voicectl.agents.milestones import PLAN_PROMPT, TRACK_PROMPT
+    from voicectl.agents.milestones import PLAN_PROMPT, TRACK_PROMPT, FINAL_TRACK_PROMPT
     assert "SUB-TASKS" in PLAN_PROMPT and "searching and filtering" in PLAN_PROMPT and "ONE sub-task" in PLAN_PROMPT
     assert "OUTCOME" in TRACK_PROMPT and "not the first related one" in TRACK_PROMPT
-    # 2026-12-23: a tick needs proof the agent moved on — the tracker must report "current"
+    # 2026-12-23: a mid-run tick needs proof the agent moved on — the tracker must report "current"
     assert '"current"' in TRACK_PROMPT and "moved on" in TRACK_PROMPT and "OFFICIALLY" in TRACK_PROMPT
+    # 2026-12-23: the FINAL tick-off is a separate achievement judgment, not the strict mid-run one
+    assert "finished working on" in FINAL_TRACK_PROMPT and "now playing" in FINAL_TRACK_PROMPT \
+        and "could not" in FINAL_TRACK_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_the_final_judgment_credits_a_reached_subtask():
+    """2026-12-23: a completed "play the song" task struck through its last item because the
+    final tick-off used the strict mid-run prompt and under-judged it. The final judgment credits
+    a sub-task the steps + answer achieved (clicking a result to play it = "now playing")."""
+    m, _ = make(["Find the song", "Play the song"], [{"done": [1, 2]}])
+    m.steps.append("done: Type 'Chris Brown Obvious'")
+    m.steps.append("done: Click Chris Brown - Obvious (Audio)")
+    await m.finish("Now playing \"Obvious\" by Chris Brown.")
+    assert statuses(m) == ["done", "done"], "a completed task must not strike through its last item"
+
+
+@pytest.mark.asyncio
+async def test_the_final_judgment_leaves_a_failed_subtask_skipped():
+    """The achievement judgment must still strike through what genuinely was not achieved."""
+    m, _ = make(["Open jobs", "Set location"], [{"done": [1]}])
+    m.steps.append("done: goto linkedin.com/jobs")
+    await m.finish("I found roles, but couldn't set the location.")
+    assert statuses(m) == ["done", "skipped"]
 
 
 # ------------------------------------------------- retry from the checkpoint instead of giving up
