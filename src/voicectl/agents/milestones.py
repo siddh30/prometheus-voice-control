@@ -40,12 +40,13 @@ Sub-tasks, in order:
 {goals}
 What it has done so far (oldest first):
 {steps}
-{final}Which sub-tasks are done? A sub-task is done only when its OUTCOME has been reached, which usually takes several
-of the steps above, not the first related one: getting to a page completes "get to / open / read" sub-tasks for that
-exact page (a site's home page or feed does not complete "get to your profile"); "find / search" sub-tasks are done
-once the results the request asked for are on screen; "shortlist / compile / summarise" sub-tasks are done when the
-final answer lists, compares or summarises results. Do not mark a sub-task done because its first step happened.
-Answer with JSON only: {{"done": [sub-task numbers]}}"""
+{final}Which sub-task is the agent working on right now, judging from the most recent steps? Answer with its number, or 0 when unclear.
+Then list the sub-tasks that are OFFICIALLY done. A sub-task is done only when its OUTCOME has been reached AND the
+agent has moved on to a later sub-task (its number is smaller than "current"), or — when its final answer is below —
+when the answer actually delivers that outcome. A step that merely relates to a sub-task never completes it, and that
+is not the first related one: a first visit to a page, a first read, a first search, a scroll, collecting from it.
+"Read X" is done only once X has been read AND the agent has moved on.
+Answer with JSON only: {{"current": number, "done": [sub-task numbers]}}"""
 
 Ask = Callable[[str, int], Awaitable[str]]          # (prompt, max_tokens) -> model text
 
@@ -156,8 +157,19 @@ class Milestones:
         url = self.where() if self.where else ""        # taken before the model call, so it is the page the steps ended on
         final = f"Its final answer to the user:\n{final_answer[:1200]}\n" if final_answer else ""
         out = _json(await self.ask(TRACK_PROMPT.format(request=self.request, goals=goals,
-                                                       steps="\n".join(self.steps) or "(nothing yet)", final=final), 40))
-        done = {int(n) for n in (out or {}).get("done", []) if str(n).isdigit()}
+                                                       steps="\n".join(self.steps) or "(nothing yet)", final=final), 60)) or {}
+        try:
+            current = int(out.get("current", 0))
+        except (TypeError, ValueError):
+            current = 0
+        if not 0 <= current <= len(self.items):
+            current = 0
+        done = {int(n) for n in (out.get("done") or []) if str(n).isdigit()}
+        # A mid-run tick needs proof the agent MOVED ON (2026-12-23: "Read your profile" ticked
+        # after a single read while the agent was still working through it). With the final answer
+        # the tracker's own judgement is trusted: the answer delivers the outcome, or it does not.
+        if not final_answer:
+            done = {n for n in done if n < current}
         changed = False
         newly = []
         for n, item in enumerate(self.items, 1):

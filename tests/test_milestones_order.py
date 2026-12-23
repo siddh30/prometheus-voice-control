@@ -13,10 +13,12 @@ from test_tool_error_handling import FakeBrowser, make_agent, tool
 
 
 def make(items, judge):
+    """judge: tracker answers in call order — {"current": <goal the agent is on>, "done": [goals]}
+    (the contract since 2026-12-23: a mid-run tick needs proof the agent moved on)."""
     cards = []
 
     async def ask(prompt, max_tokens):
-        return json.dumps({"done": judge.pop(0)})
+        return json.dumps(judge.pop(0))
 
     m = Milestones(ask, lambda its, req: cards.append([dict(i) for i in its]))
     m.request = "find jobs"
@@ -31,7 +33,9 @@ def statuses(m):
 
 @pytest.mark.asyncio
 async def test_a_later_goal_done_marks_the_bypassed_earlier_goal_skipped():
-    m, cards = make(["Read profile", "Search roles", "Compile list"], [[2]])
+    # the agent moved on to "Compile list" (current=3): "Search roles" is done, "Read profile" was bypassed
+    m, cards = make(["Read profile", "Search roles", "Compile list"],
+                    [{"current": 3, "done": [2]}])
     m.steps.append("done: goto linkedin.com/jobs/search")
     await m._track()
     assert statuses(m) == ["skipped", "done", "in_progress"]
@@ -43,7 +47,8 @@ async def test_a_later_goal_done_marks_the_bypassed_earlier_goal_skipped():
 
 @pytest.mark.asyncio
 async def test_an_in_order_run_is_unchanged():
-    m, _ = make(["Open", "Search", "Report"], [[1], [1, 2]])
+    m, _ = make(["Open", "Search", "Report"],
+                [{"current": 2, "done": [1]}, {"current": 3, "done": [1, 2]}])
     await m._track()
     assert statuses(m) == ["done", "in_progress", "pending"]
     await m._track()
@@ -52,7 +57,8 @@ async def test_an_in_order_run_is_unchanged():
 
 @pytest.mark.asyncio
 async def test_a_skipped_goal_can_still_become_done_later():
-    m, _ = make(["Read profile", "Search roles", "Report"], [[2], [1, 2]])
+    m, _ = make(["Read profile", "Search roles", "Report"],
+                [{"current": 3, "done": [2]}, {"current": 3, "done": [1, 2]}])
     await m._track()
     assert statuses(m)[0] == "skipped"
     await m._track()
@@ -105,16 +111,18 @@ def test_the_planner_asks_for_outcomes_not_actions():
     from voicectl.agents.milestones import PLAN_PROMPT, TRACK_PROMPT
     assert "SUB-TASKS" in PLAN_PROMPT and "searching and filtering" in PLAN_PROMPT and "ONE sub-task" in PLAN_PROMPT
     assert "OUTCOME" in TRACK_PROMPT and "not the first related one" in TRACK_PROMPT
+    # 2026-12-23: a tick needs proof the agent moved on — the tracker must report "current"
+    assert '"current"' in TRACK_PROMPT and "moved on" in TRACK_PROMPT and "OFFICIALLY" in TRACK_PROMPT
 
 
 # ------------------------------------------------- retry from the checkpoint instead of giving up
 
 @pytest.mark.asyncio
 async def test_a_finished_goal_records_the_page_it_was_reached_on_as_the_checkpoint():
-    judged = [[1]]
+    judged = [{"current": 2, "done": [1]}]
 
     async def ask(prompt, max_tokens):
-        return json.dumps({"done": judged.pop(0)})
+        return json.dumps(judged.pop(0))
 
     m = Milestones(ask, lambda its, req: None, where=lambda: "https://www.linkedin.com/jobs/search/?keywords=ai")
     m.items = [{"text": "Find the roles", "status": "pending"}, {"text": "Shortlist them", "status": "pending"}]

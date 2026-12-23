@@ -175,18 +175,18 @@ async def test_a_failed_action_shows_failed_on_the_step_line(tmp_path):
 # ---- the checklist card: the plan's goals, ticked off in the background ----
 
 class FakeModel:
-    """Answers the checklist's plan and track calls; records them."""
+    """Answers the checklist's plan and track calls; records them. `tracks` are the
+    track answers in call order — the tracker's contract since 2026-12-23:
+    {"current": <goal the agent is on>, "done": [goals]} — a tick needs proof of moving on."""
 
-    def __init__(self, goals, done_after):
-        self.goals, self.done_after, self.calls = goals, done_after, []
+    def __init__(self, goals, tracks=None):
+        self.goals, self.tracks, self.calls = goals, list(tracks or []), []
 
     async def __call__(self, prompt, max_tokens):
         self.calls.append(prompt)
         if "Break this request" in prompt:
             return json.dumps(self.goals)
-        steps = prompt.split("What it has done so far (oldest first):")[1]
-        done = [n for n, needle in self.done_after.items() if needle in steps or needle in prompt.split("Its final answer")[-1:][0] and "Its final answer" in prompt]
-        return json.dumps({"done": done})
+        return json.dumps(self.tracks.pop(0)) if self.tracks else json.dumps({"current": 0, "done": []})
 
 
 async def settle():
@@ -199,7 +199,10 @@ async def test_goals_are_planned_in_the_background_and_ticked_off_as_actions_fin
     agent, events = make_agent(tmp_path, FakeBrowser())
     agent._check_approval = _yes                                               # typing with submit asks for approval
     model = FakeModel(["Open LinkedIn jobs", "Search VP AI roles", "Summarise the best matches"],
-                      {1: "goto: https://www.linkedin.com/jobs/", 2: "type: VP AI", 3: "Here are 5 roles"})
+                      [{"current": 1, "done": []},          # goto: still opening the jobs page -> no tick
+                       {"current": 1, "done": []},          # scroll: still on the same goal -> no tick
+                       {"current": 3, "done": [1, 2]},      # search done, agent moved on to summarising
+                       {"current": 3, "done": [3]}])        # final answer delivers the summary
     agent.milestones.ask = model
     agent.milestones.start("Find VP AI roles on LinkedIn")
     await settle()
@@ -208,12 +211,14 @@ async def test_goals_are_planned_in_the_background_and_ticked_off_as_actions_fin
                                  {"text": "Summarise the best matches", "status": "pending"}]
     await tool(agent, "browser_goto")("https://www.linkedin.com/jobs/")
     await settle()
-    assert [i["status"] for i in last_card(events)] == ["done", "in_progress", "pending"]
-    await tool(agent, "browser_scroll")("down")                                # no goal for a scroll: nothing changes
+    # 2026-12-23: the first related step must NOT tick the goal — the agent is still on it
+    assert [i["status"] for i in last_card(events)] == ["in_progress", "pending", "pending"]
+    await tool(agent, "browser_scroll")("down")                                # still goal 1: nothing changes
     await settle()
-    assert [i["status"] for i in last_card(events)] == ["done", "in_progress", "pending"]
+    assert [i["status"] for i in last_card(events)] == ["in_progress", "pending", "pending"]
     await tool(agent, "browser_type")(3, "VP AI", True)
     await settle()
+    # the search is done and the agent moved on: both tick
     assert [i["status"] for i in last_card(events)] == ["done", "done", "in_progress"]
     await agent.milestones.finish("Here are 5 roles for you.")
     assert [i["status"] for i in last_card(events)] == ["done", "done", "done"]
@@ -224,7 +229,9 @@ async def test_goals_are_planned_in_the_background_and_ticked_off_as_actions_fin
 @pytest.mark.asyncio
 async def test_unfinished_goals_are_skipped_when_the_turn_ends(tmp_path):
     agent, events = make_agent(tmp_path, FakeBrowser())
-    agent.milestones.ask = FakeModel(["Open LinkedIn jobs", "Set location to New York"], {1: "goto: https://www.linkedin.com/jobs/"})
+    agent.milestones.ask = FakeModel(["Open LinkedIn jobs", "Set location to New York"],
+                                     [{"current": 1, "done": []},      # goto: still on goal 1 -> no tick
+                                      {"current": 2, "done": [1]}])     # final answer: jobs found, location not set
     agent.milestones.start("Find roles in New York")
     await settle()
     await tool(agent, "browser_goto")("https://www.linkedin.com/jobs/")
@@ -262,7 +269,7 @@ async def test_tracking_never_blocks_the_agent(tmp_path):
         if "Break this request" in prompt:
             return json.dumps(["Open LinkedIn jobs", "Search roles"])
         await gate.wait()
-        return json.dumps({"done": [1]})
+        return json.dumps({"current": 2, "done": [1]})
 
     agent.milestones.ask = slow
     agent.milestones.start("Find roles")
