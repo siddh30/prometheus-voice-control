@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,10 @@ import numpy as np
 from voicectl.core.events import EventBus
 
 log = logging.getLogger("voicectl.voice")
+
+# A normal microphone open/close is well under a second. Beyond this the macOS audio driver (CoreAudio) is
+# stuck, and we give up on the mic rather than let it freeze the whole app.
+_MIC_OP_TIMEOUT_S = 3.0
 
 
 @dataclass
@@ -31,6 +36,10 @@ class PushRecorder:
         self.min_s, self.max_s, self.clock = min_s, max_s, clock
         self.paused = False                       # typing mode: presses are ignored and the mic is never opened
         self.recording = False
+        self._mic_open = False                    # the worker thread says the mic stream is currently open
+        self._mic_stuck = False                   # an open timed out: the audio driver may be deadlocked; do not pile on
+        self._mic_worker: threading.Thread | None = None
+        self._mic_result: dict | None = None      # outcome of the last (possibly timed-out) open, honored if it lands late
         self._t0 = 0.0
         self._cap: asyncio.Task | None = None
         self._queue: asyncio.Queue[Utterance] = asyncio.Queue()
@@ -53,15 +62,51 @@ class PushRecorder:
 
     def _begin(self) -> None:
         self.on_start()                           # stop talking / working first: our voice must not be in your recording
-        try:
-            self.mic.start()
-        except Exception as e:                    # no usable microphone: say so instead of sitting in "listening" forever
-            log.error("microphone failed to open: %s", e)
+        if not self._open_mic():                  # no usable microphone: say so instead of sitting in "listening" forever
             self.on_problem("unavailable")
             self.on_discard()
             return
         self.recording, self._t0 = True, self.clock()
         self._cap = asyncio.get_running_loop().create_task(self._limit())
+
+    def _open_mic(self) -> bool:
+        """Open the microphone on a worker thread, waiting briefly. True once it is open.
+
+        Opening the mic is a blocking C call into CoreAudio. Run on the event-loop thread it once deadlocked
+        inside the macOS audio driver (HALB_Mutex::Lock) and froze the whole daemon — the widget sat on
+        NOT RESPONDING. On a worker thread a stuck driver can at worst cost this one recording: the loop keeps
+        sending heartbeats and the user is told the mic is unavailable."""
+        if self._mic_open:
+            return True                           # already open — never stack a second open, that is what deadlocked it
+        if self._mic_stuck:
+            if self._mic_worker is not None and self._mic_worker.is_alive():
+                return False                      # the previous open is still inside the driver; do not pile onto it
+            if self._mic_result is not None and self._mic_result.get("v"):
+                self._mic_open, self._mic_stuck = True, False
+                return True                       # the open that timed out landed late and succeeded: honor it
+            self._mic_stuck = False               # it failed for good; a fresh attempt is safe now
+        opened = {"v": False}
+        self._mic_result = opened
+        done = threading.Event()
+
+        def worker():
+            try:
+                self.mic.start()
+                opened["v"] = True
+            except Exception as e:
+                log.error("microphone failed to open: %s", e)
+            finally:
+                done.set()
+
+        self._mic_worker = threading.Thread(target=worker, daemon=True, name="mic-open")
+        self._mic_worker.start()
+        if not done.wait(_MIC_OP_TIMEOUT_S):
+            log.error("microphone open did not return within %.1fs — the audio driver is stuck; giving up on this "
+                      "recording instead of freezing the app", _MIC_OP_TIMEOUT_S)
+            self._mic_stuck = True
+            return False
+        self._mic_open = opened["v"]
+        return opened["v"]
 
     async def _limit(self) -> None:
         await asyncio.sleep(self.max_s)           # a forgotten recording ends itself
@@ -85,10 +130,30 @@ class PushRecorder:
             self._cap.cancel()
             self._cap = None
         self.recording = False
-        try:
-            return self.mic.stop()
-        except Exception:
-            return np.zeros(0, "float32")
+        return self._close_mic()
+
+    def _close_mic(self) -> np.ndarray:
+        """Close the microphone on a worker thread, waiting briefly (same reason as `_open_mic`)."""
+        if not self._mic_open and self._mic_worker is None:
+            return np.zeros(0, "float32")         # never opened; nothing to close
+        audio = {"v": np.zeros(0, "float32")}
+        done = threading.Event()
+
+        def worker():
+            try:
+                audio["v"] = self.mic.stop()
+            except Exception:
+                audio["v"] = np.zeros(0, "float32")
+            finally:
+                done.set()
+
+        t = threading.Thread(target=worker, daemon=True, name="mic-close")
+        t.start()
+        if not done.wait(_MIC_OP_TIMEOUT_S):
+            log.error("microphone close did not return within %.1fs — staying responsive instead of freezing the app",
+                      _MIC_OP_TIMEOUT_S)
+        self._mic_open = False
+        return audio["v"]
 
     def cancel(self) -> None:
         """Drop a recording in progress without sending it (Escape, typing mode, the conversation ending)."""
