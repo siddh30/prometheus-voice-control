@@ -13,6 +13,7 @@ when sites change their markup.
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -221,12 +222,24 @@ def media_js(action: str) -> str:
     })()""" % json.dumps(action)
 
 
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def sanitize_text(s: str) -> str:
+    """Replace lone surrogates (a broken/split emoji) with the Unicode replacement
+    character so the text can always be encoded as UTF-8. A page's half emoji
+    crashed litellm sending the request to vLLM (2026-12-23: "'utf-8' codec can't
+    encode character '\\ud83d' ... surrogates not allowed"). Valid emoji are single
+    code points and are left untouched."""
+    return _LONE_SURROGATE.sub("\ufffd", s) if s else s
+
+
 def format_page(raw: str) -> str:
     d = json.loads(raw)
     lines = [f"[{e['n']}] {e['tag']}{'(' + e['type'] + ')' if e['type'] else ''} {e['label']}"
              + (f" -> {e['href']}" if e['href'] else "") for e in d["elements"]]
     pos = f"\nPOSITION: {d['position']}" if d.get("position") else ""
-    return f"URL: {d['url']}\nTITLE: {d['title']}{pos}\n\nTEXT (what is on screen now):\n{d['text']}\n\nELEMENTS:\n" + "\n".join(lines)
+    return sanitize_text(f"URL: {d['url']}\nTITLE: {d['title']}{pos}\n\nTEXT (what is on screen now):\n{d['text']}\n\nELEMENTS:\n" + "\n".join(lines))
 
 
 class BrowserBackend(Protocol):
@@ -278,7 +291,7 @@ class PlaywrightBrowser:
         await self._settle(page)
         raw = await page.evaluate(READ_JS)
         d = json.loads(raw)
-        self.last_url, self.last_title = d["url"], d["title"]
+        self.last_url, self.last_title = sanitize_text(d["url"]), sanitize_text(d["title"])
         return format_page(raw)
 
     @staticmethod

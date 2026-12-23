@@ -497,3 +497,39 @@ def test_question_in_the_last_sentences_is_the_users_turn():
     assert asks_something("Want me to apply?")
     assert not asks_something("Here are 5 jobs. All linked below.")
     assert not asks_something("Is it good? Yes. Here are the jobs. All set. Enjoy.")
+
+
+@pytest.mark.asyncio
+async def test_a_crashed_turn_still_finalizes_the_checklist(tmp_path):
+    """2026-12-23: a turn that crashed (a unicode encode error) left its checklist items stuck
+    "pending" because milestones.finish only ran on the success path. The finally block must
+    finalize the checklist even when the runner raises, so nothing is left hanging."""
+    agent, events = make_agent(tmp_path, FakeBrowser())
+    # complexity="" skips stream_turn's background planning, so set the checklist directly
+    agent.milestones.request = "play the song Residuals"
+    agent.milestones.items = [{"text": "Find the song", "status": "pending"},
+                              {"text": "Play the song", "status": "pending"}]
+    agent.milestones._advance()
+
+    # the final-judgment tracker credits "Find the song" (a step reached it)
+    async def fake_ask(prompt, max_tokens=90):
+        return json.dumps({"done": [1]})
+    agent.milestones.ask = fake_ask
+
+    class CrashingRunner:
+        async def run_async(self, **kw):
+            raise RuntimeError("'utf-8' codec can't encode character '\ud83d' in position 25118")
+            yield  # unreachable; makes run_async an async generator
+
+    async def ensure():
+        return CrashingRunner(), "s1"
+    agent._ensure_session = ensure
+
+    final = ""
+    async for ev in agent.stream_turn("play the song Residuals", complexity="", publish_result=False):
+        final = getattr(ev, "text", final)
+    await asyncio.sleep(0.2)                       # let the fire-and-forget finish task run
+
+    statuses = [i["status"] for i in agent.milestones.items]
+    assert statuses == ["done", "skipped"], f"a crashed turn must still finalize the checklist: {statuses}"
+    assert "utf-8" in final, f"the error must still reach the user: {final!r}"

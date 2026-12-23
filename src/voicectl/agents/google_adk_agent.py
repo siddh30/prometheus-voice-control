@@ -32,7 +32,7 @@ from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
 from google.genai import types
 
-from voicectl.agents.browser import BrowserBackend, default_browser
+from voicectl.agents.browser import BrowserBackend, default_browser, sanitize_text
 from voicectl.agents.playbook import Plan, Step, StepExecutor, FallbackLadder, StepFailure
 from voicectl.agents.risk import JevRisk
 from voicectl.core.config import Config, ROOT
@@ -1210,6 +1210,7 @@ Only return the JSON, no explanation."""
         _retry_prompt: str = "",
     ) -> AsyncIterator[TextStart | TextDelta | TextEnd | Finished]:
         """One user request. Yields the model's words as they stream."""
+        text = sanitize_text(text)          # a pasted/spoken half emoji must never reach the LLM as a lone surrogate
         if text.lower().strip(" .!?") in RESET_PHRASES:
             await self.end_session()
             self.bus.publish("result", text="Started a fresh session.")
@@ -1275,6 +1276,7 @@ Only return the JSON, no explanation."""
 
         # Create a task to track this turn for cancellation
         self._current_task = asyncio.current_task()
+        final = ""        # always defined, so the finally block can finalize the checklist even on a crash
 
         try:
             runner, session_id = await self._ensure_session()
@@ -1459,17 +1461,22 @@ Only return the JSON, no explanation."""
             # Return to idle state after result
             self.bus.publish("state", state="idle", mode=self.mode_name)
 
-            asyncio.create_task(self.milestones.finish(final))     # last tick-off, without delaying the answer
             yield Finished(final)
 
         except Exception as e:
             log.error("Error in stream_turn: %s", e)
             error_msg = f"Error: {str(e)}"
+            final = error_msg
             self.bus.publish("error", message=error_msg)
             self.bus.publish("result", text=error_msg)
             self.bus.publish("state", state="idle", mode=self.mode_name)
             yield Finished(error_msg)
         finally:
+            # Finalize the checklist even if the turn crashed, so items never sit stuck "pending"
+            # (2026-12-23: a crashed "play the song" left its last item pending). finish() ticks
+            # whatever the steps achieved and skips the rest, without delaying the answer.
+            if self.milestones.request:
+                asyncio.create_task(self.milestones.finish(final))
             self.task = ""
             self._current_task = None
 
