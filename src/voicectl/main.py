@@ -21,6 +21,7 @@ from voicectl.telemetry import phoenix as telemetry
 from voicectl.modes.conversation import PHRASES
 from voicectl.tts.speaker import Speaker
 from voicectl.ui_bridge.server import UIBridge
+from voicectl.ui_bridge.health import HealthServer
 from voicectl import modes as modes_pkg
 from voicectl import stt as stt_pkg
 from voicectl.modes.base import ModeContext, modes
@@ -132,6 +133,12 @@ async def run() -> None:
                       snapshot=lambda: [{"type": "voice", "data": {"on": speaker.voice_on}}])
     bridge_task = asyncio.create_task(bridge.run())
 
+    # A browser-reachable health endpoint so a central dashboard can pull this
+    # machine's build + status. Separate port from the WebSocket bridge.
+    health_srv = HealthServer(config.get("ui.health_host", "127.0.0.1"),
+                              config.get("ui.health_port", 8767))
+    health_srv.start()
+
     async def log_events() -> None:
         async for ev in bus.subscribe():
             if ev.type == "level":
@@ -171,6 +178,7 @@ async def run() -> None:
         if hotkeys:
             hotkeys.stop()
         bridge_task.cancel()
+        health_srv.stop()
         control.stop()
         maint.stop()
 

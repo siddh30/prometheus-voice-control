@@ -34,6 +34,9 @@ rsync -a --exclude '.venv' --exclude 'data' --exclude 'data-*' --exclude 'phoeni
       --exclude '.pytest_cache' --exclude 'overlay/.build' --exclude 'releases' --exclude '.git' --exclude '*.iml' \
       --exclude 'graphify-out' --exclude 'CLAUDE.md' --exclude '.gitattributes' --exclude '.claude/settings.json' "$SRC/" "$REL/"
 echo stable > "$REL/profile.txt"
+# Stamp the build identity so the running app can report its own version + commit
+# on its health endpoint (a release has no .git, so the commit must be recorded here).
+{ echo "$VER"; git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown; } > "$REL/BUILD_INFO"
 
 echo "2/6 secrets live once, outside the releases"
 [ -f "$BASE/.env" ] || { cp "$SRC/.env" "$BASE/.env"; chmod 600 "$BASE/.env"; }
