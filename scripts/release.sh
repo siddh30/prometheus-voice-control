@@ -41,8 +41,13 @@ rsync -a --exclude '.venv' --exclude 'data' --exclude 'data-*' --exclude 'phoeni
 echo stable > "$REL/profile.txt"
 # Stamp the build identity so the running app can report its own version + commit
 # on its health endpoint (a release has no .git, so the commit must be recorded here).
-# VER is the commit itself now; record it as both the version and the commit.
-{ echo "$VER"; echo "$COMMIT"; } > "$REL/BUILD_INFO"
+# Three lines: version (the commit), commit (the short SHA), build number (total
+# commits in history — a friendly, monotonic, consistent-across-machines number).
+{
+  echo "$VER"
+  echo "$COMMIT"
+  git -C "$SRC" rev-list --count HEAD 2>/dev/null || echo "?"
+} > "$REL/BUILD_INFO"
 
 echo "2/6 secrets live once, outside the releases"
 [ -f "$BASE/.env" ] || { cp "$SRC/.env" "$BASE/.env"; chmod 600 "$BASE/.env"; }

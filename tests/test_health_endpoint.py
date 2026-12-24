@@ -19,26 +19,27 @@ def test_payload_reports_app_device_and_status():
 
 
 def test_build_info_missing_reports_unknown_not_a_guess(tmp_path, monkeypatch):
-    # With no BUILD_INFO file (a dev checkout), version/commit must be "unknown",
-    # never a fabricated value.
+    # With no BUILD_INFO file (a dev checkout), version/commit/build must be
+    # "unknown", never a fabricated value.
     monkeypatch.setattr(health, "_BUILD_INFO", tmp_path / "nope")
-    assert health._read_build_info() == ("unknown", "unknown")
+    assert health._read_build_info() == ("unknown", "unknown", "unknown")
 
 
 def test_build_info_is_read_back(tmp_path, monkeypatch):
     stamp = tmp_path / "BUILD_INFO"
-    stamp.write_text("6e67980\n6e67980\n")
+    stamp.write_text("1749ea0\n1749ea0\n217\n")
     monkeypatch.setattr(health, "_BUILD_INFO", stamp)
-    assert health._read_build_info() == ("6e67980", "6e67980")
+    assert health._read_build_info() == ("1749ea0", "1749ea0", "217")
 
 
 def test_payload_carries_the_stamped_build(tmp_path, monkeypatch):
     stamp = tmp_path / "BUILD_INFO"
-    stamp.write_text("6e67980\n6e67980\n")
+    stamp.write_text("1749ea0\n1749ea0\n217\n")
     monkeypatch.setattr(health, "_BUILD_INFO", stamp)
     p = health.health_payload()
-    assert p["version"] == "6e67980"
-    assert p["commit"] == "6e67980"
+    assert p["version"] == "1749ea0"
+    assert p["commit"] == "1749ea0"
+    assert p["build"] == "217"
 
 
 def test_http_server_serves_health_json_on_a_free_port():

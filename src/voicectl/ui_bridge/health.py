@@ -28,24 +28,31 @@ log = logging.getLogger("voicectl.health")
 _BUILD_INFO = Path(__file__).resolve().parents[3] / "BUILD_INFO"
 
 
-def _read_build_info() -> tuple[str, str]:
-    """Return (version, commit) stamped by release.sh, or ("unknown", "unknown")."""
+def _read_build_info() -> tuple[str, str, str]:
+    """Return (version, commit, build_number) stamped by release.sh.
+
+    The release has no .git, so all three are recorded at build time. Missing
+    fields report "unknown" rather than guessing.
+    """
     try:
         lines = _BUILD_INFO.read_text().strip().splitlines()
     except OSError:
-        return "unknown", "unknown"
-    version = lines[0].strip() if len(lines) > 0 and lines[0].strip() else "unknown"
-    commit = lines[1].strip() if len(lines) > 1 and lines[1].strip() else "unknown"
-    return version, commit
+        return "unknown", "unknown", "unknown"
+
+    def field(i):
+        return lines[i].strip() if len(lines) > i and lines[i].strip() else "unknown"
+
+    return field(0), field(1), field(2)
 
 
 def health_payload() -> dict:
     """The JSON the health endpoint serves: app, build identity, device, status."""
-    version, commit = _read_build_info()
+    version, commit, build = _read_build_info()
     return {
         "app": "prometheus",
         "version": version,
         "commit": commit,
+        "build": build,
         "device": socket.gethostname(),
         "status": "ok",
     }
