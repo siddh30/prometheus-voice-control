@@ -37,7 +37,7 @@ output:
 ui:
   ws_host: 127.0.0.1
   ws_port: 8765
-  health_host: 127.0.0.1     # the health endpoint a browser/central dashboard pulls
+  health_host: 0.0.0.0      # the health endpoint a central dashboard pulls; binds all interfaces so Spark can reach it over Tailscale. Exposes only app/version/commit/hostname/status — no secrets.
   health_port: 8767          # 8765=live WS, 8766=dev WS; health gets its own so nothing collides
 
 action:
