@@ -17,10 +17,15 @@ fi
 [ "$VOICECTL_RELEASE_CHECK_ONLY" = "1" ] && { echo "guard ok"; exit 0; }
 BASE="$HOME/Library/Application Support/VoiceControl"
 TS="$(date +%Y%m%d-%H%M%S)"
-# Versions are v1, v2, v3 ... (counter in $BASE/VERSION; older timestamp-named releases are left as they are)
-N=$(( $(cat "$BASE/VERSION" 2>/dev/null || echo 0) + 1 ))
-while [ -e "$BASE/releases/v$N" ]; do N=$((N+1)); done   # skip folders left behind by a run that stopped partway
-VER="v$N"
+# The version IS the git commit (short SHA). No per-machine counter: two machines
+# on the same code get the same version, so "is it the latest" is unambiguous.
+# Falls back to a timestamp-named version only when there is no git repo.
+COMMIT="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || true)"
+if [ -n "$COMMIT" ]; then
+  VER="$COMMIT"
+else
+  VER="ts-$TS"
+fi
 REL="$BASE/releases/$VER"
 NOTE="${1:-no note}"
 mkdir -p "$REL" "$BASE/data" "$BASE/phoenix_data"
@@ -36,7 +41,8 @@ rsync -a --exclude '.venv' --exclude 'data' --exclude 'data-*' --exclude 'phoeni
 echo stable > "$REL/profile.txt"
 # Stamp the build identity so the running app can report its own version + commit
 # on its health endpoint (a release has no .git, so the commit must be recorded here).
-{ echo "$VER"; git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown; } > "$REL/BUILD_INFO"
+# VER is the commit itself now; record it as both the version and the commit.
+{ echo "$VER"; echo "$COMMIT"; } > "$REL/BUILD_INFO"
 
 echo "2/6 secrets live once, outside the releases"
 [ -f "$BASE/.env" ] || { cp "$SRC/.env" "$BASE/.env"; chmod 600 "$BASE/.env"; }
@@ -72,7 +78,6 @@ echo "6/6 the app, pointed at this release"
 
 ln -sfn "$REL" "$BASE/current"
 DONE=1
-echo "$N" > "$BASE/VERSION"
 echo "$TS  $VER  $NOTE" >> "$BASE/RELEASES.log"
 ls -1dt "$BASE"/releases/* | tail -n +6 | xargs -I{} rm -rf "{}" 2>/dev/null || true
 echo

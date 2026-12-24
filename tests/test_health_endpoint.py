@@ -27,18 +27,18 @@ def test_build_info_missing_reports_unknown_not_a_guess(tmp_path, monkeypatch):
 
 def test_build_info_is_read_back(tmp_path, monkeypatch):
     stamp = tmp_path / "BUILD_INFO"
-    stamp.write_text("v21\n8ea303b\n")
+    stamp.write_text("6e67980\n6e67980\n")
     monkeypatch.setattr(health, "_BUILD_INFO", stamp)
-    assert health._read_build_info() == ("v21", "8ea303b")
+    assert health._read_build_info() == ("6e67980", "6e67980")
 
 
 def test_payload_carries_the_stamped_build(tmp_path, monkeypatch):
     stamp = tmp_path / "BUILD_INFO"
-    stamp.write_text("v21\n8ea303b\n")
+    stamp.write_text("6e67980\n6e67980\n")
     monkeypatch.setattr(health, "_BUILD_INFO", stamp)
     p = health.health_payload()
-    assert p["version"] == "v21"
-    assert p["commit"] == "8ea303b"
+    assert p["version"] == "6e67980"
+    assert p["commit"] == "6e67980"
 
 
 def test_http_server_serves_health_json_on_a_free_port():
