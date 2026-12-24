@@ -329,9 +329,11 @@ def save_result(result: dict) -> Path:
 
     # Full per-run archive: everything the dashboard needs to replay this run.
     if run_id:
+        archived = dict(result)
+        archived["ran_at"] = ran_at
         arch = RESULTS_DIR / "history" / stem / f"{run_id}.json"
         arch.parent.mkdir(parents=True, exist_ok=True)
-        arch.write_text(json.dumps(result, indent=2))
+        arch.write_text(json.dumps(archived, indent=2))
 
     # Compact index (JSONL), newest last; readers take the tail.
     hist = RESULTS_DIR / "history" / (stem + ".jsonl")
