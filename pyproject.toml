@@ -35,7 +35,11 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "pytest-asyncio"]
+dev = [
+    "openinference-instrumentation-google-adk>=1.1.13",
+    "pytest",
+    "pytest-asyncio",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

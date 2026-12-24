@@ -15,6 +15,10 @@ releases/
 *.log
 *.log.prev
 
+# eval subsystem (generated results, screenshots, browser cache)
+evals/results/
+evals/.profile/
+
 # build and tooling
 .venv/
 __pycache__/
