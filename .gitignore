@@ -18,6 +18,7 @@ releases/
 # eval subsystem (generated results, screenshots, browser cache)
 evals/results/
 evals/.profile/
+evals/eval-toggles.json
 
 # build and tooling
 .venv/

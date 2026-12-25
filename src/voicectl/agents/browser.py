@@ -262,10 +262,12 @@ class BrowserBackend(Protocol):
 class PlaywrightBrowser:
     """A separate automated Chromium with its own saved profile (logins persist after you sign in once)."""
 
-    def __init__(self, profile: Path, headless: bool = False) -> None:
+    def __init__(self, profile: Path, headless: bool = False, cdp_url: str | None = None) -> None:
         self.profile = profile
         self.headless = headless
+        self.cdp_url = cdp_url
         self._pw = None
+        self._browser = None
         self._ctx = None
         self._page = None
         self.last_url = ""
@@ -276,9 +278,17 @@ class PlaywrightBrowser:
             if self._ctx is None:
                 from playwright.async_api import async_playwright
                 self._pw = await async_playwright().start()
-                self.profile.mkdir(parents=True, exist_ok=True)
-                self._ctx = await self._pw.chromium.launch_persistent_context(
-                    str(self.profile), headless=self.headless, viewport={"width": 1280, "height": 860})
+                if self.cdp_url:
+                    # Attach to an already-running browser over CDP (e.g. your signed-in
+                    # Chrome on the Mac, reached via an SSH-tunneled debug port) instead of
+                    # launching a throwaway one. Reuse its existing context; never kill it.
+                    self._browser = await self._pw.chromium.connect_over_cdp(self.cdp_url)
+                    self._ctx = (self._browser.contexts[0] if self._browser.contexts
+                                 else await self._browser.new_context())
+                else:
+                    self.profile.mkdir(parents=True, exist_ok=True)
+                    self._ctx = await self._pw.chromium.launch_persistent_context(
+                        str(self.profile), headless=self.headless, viewport={"width": 1280, "height": 860})
             self._page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
         return self._page
 
@@ -386,6 +396,15 @@ class PlaywrightBrowser:
         return await (await self.page()).screenshot(type="png"), "image/png"
 
     async def close(self) -> None:
+        if self.cdp_url:
+            # Detach from the remote browser WITHOUT closing it — never kill the
+            # user's Chrome or its tabs. Just tear down the local Playwright driver.
+            if self._pw:
+                await self._pw.stop()
+            self._browser = None
+            self._ctx = None
+            self._page = None
+            return
         if self._ctx:
             await self._ctx.close()
         if self._pw:

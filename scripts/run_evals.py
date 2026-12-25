@@ -32,6 +32,40 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 PROGRESS_FILE = RESULTS_DIR / "run-progress.json"
 
+# Per-case execution toggles, written by the Spark Hub dashboard.
+# Gitignored Spark-local config: {"mac_browser": [case_id...], "night": [case_id...],
+# "cdp_url": "http://127.0.0.1:9222"}. Default: everything off — a case only runs
+# on the Mac's real Chrome when explicitly toggled, and only runs unattended at
+# night when explicitly allowed.
+TOGGLES_FILE = EVALS_DIR / "eval-toggles.json"
+DEFAULT_CDP_URL = "http://127.0.0.1:9222"
+
+
+def load_toggles() -> dict:
+    """Read per-case toggles; missing file/keys mean 'everything off'."""
+    data = {"mac_browser": [], "night": [], "cdp_url": DEFAULT_CDP_URL}
+    try:
+        if TOGGLES_FILE.exists():
+            stored = json.loads(TOGGLES_FILE.read_text())
+            data["mac_browser"] = [str(c) for c in stored.get("mac_browser", [])]
+            data["night"] = [str(c) for c in stored.get("night", [])]
+            if stored.get("cdp_url"):
+                data["cdp_url"] = str(stored["cdp_url"])
+    except Exception:
+        pass
+    return data
+
+
+def cdp_reachable(cdp_url: str) -> bool:
+    """Quick probe: is a Chromium DevTools endpoint answering at cdp_url?"""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(cdp_url.rstrip("/") + "/json/version", timeout=3) as r:
+            r.read()
+        return True
+    except Exception:
+        return False
+
 
 def write_progress(**state):
     """Atomically publish runner progress for the Spark Hub dashboard."""
@@ -138,8 +172,13 @@ def load_cases(only: str | None = None, category: str | None = None) -> list[dic
     return cases
 
 
-def make_agent():
-    """Create a headless agent driven by the real PrometheusBrowserAgent."""
+def make_agent(cdp_url: str | None = None):
+    """Create a headless agent driven by the real PrometheusBrowserAgent.
+
+    cdp_url: when set, attach to an already-running Chrome over CDP (the user's
+    real signed-in browser on the Mac, reached via an SSH-tunneled debug port)
+    instead of launching Spark's headless Chromium.
+    """
     from voicectl.core.config import Config, load_config
     from voicectl.core.events import EventBus
     from voicectl.core.memory import Memory
@@ -169,7 +208,10 @@ def make_agent():
     if mem_path.exists():
         mem_path.unlink()
     memory = Memory(mem_path)
-    browser = PlaywrightBrowser(RESULTS_DIR / "profile", headless=True)
+    if cdp_url:
+        browser = PlaywrightBrowser(RESULTS_DIR / "profile", cdp_url=cdp_url)
+    else:
+        browser = PlaywrightBrowser(RESULTS_DIR / "profile", headless=True)
     agent = PrometheusBrowserAgent(cfg, bus, memory, browser=browser)
     return agent, events, bus
 
@@ -178,7 +220,32 @@ async def run_case(case: dict, run_id: str = "") -> dict:
     """Run one eval case, return the result dict with timeline + screenshots."""
     from voicectl.agents.google_adk_agent import Finished, TextStart, TextDelta, TextEnd
 
-    agent, events, bus = make_agent()
+    case_id = case["file"].replace(".md", "")
+    toggles = load_toggles()
+    use_mac = case_id in toggles["mac_browser"]
+    cdp_url = None
+    if use_mac:
+        cdp_url = toggles["cdp_url"]
+        if not cdp_reachable(cdp_url):
+            # Fast, honest fail: this case was toggled to run on the Mac's real
+            # browser, but no Chrome is reachable there. Never silently fall back
+            # to headless — that would produce a misleading "login wall" failure
+            # instead of the truth ("your Mac browser is not reachable").
+            result = {
+                "case": case["file"], "run_id": run_id, "intent": case["intent"],
+                "expect": case["expect"], "ok": False,
+                "final": "",
+                "error": (f"MAC_BROWSER_UNREACHABLE: no Chrome listening at {cdp_url}. "
+                          "The Mac may be asleep, Chrome closed, or the debug-port "
+                          "tunnel down. Toggle this case back to Spark headless, or "
+                          "wake the Mac and re-open its Chrome debug tunnel."),
+                "seconds": 0.0, "steps": 0, "approvals": 0, "errors": [],
+                "timeline": [], "screenshots": [], "session_id": "", "trace_id": "",
+                "phoenix_project": TRACING_PROJECT, "passed": False, "browser": "mac",
+            }
+            return result
+
+    agent, events, bus = make_agent(cdp_url=cdp_url)
     t0 = time.monotonic()
     spoken: list[str] = []
     finals: list[str] = []
@@ -217,6 +284,7 @@ async def run_case(case: dict, run_id: str = "") -> dict:
         "session_id": _session_id,
         "trace_id": format(_span.get_span_context().trace_id, "032x"),
         "phoenix_project": TRACING_PROJECT,
+        "browser": "mac" if use_mac else "spark",
     }
 
     async def capture_screenshot(step_text: str):
@@ -362,6 +430,9 @@ async def main() -> None:
     parser.add_argument("--category", help="Run only cases with this category")
     parser.add_argument("--iterations", type=int, default=1,
                         help="Run the selection N times; each iteration is one run per case")
+    parser.add_argument("--night", action="store_true",
+                        help="Run only cases explicitly allowed for unattended night runs "
+                             "(see eval-toggles.json; cases not toggled on are skipped)")
     parser.add_argument("--list", action="store_true", help="List available cases")
     args = parser.parse_args()
 
@@ -371,6 +442,11 @@ async def main() -> None:
         cases = [c for c in load_cases() if c["file"].split("-")[0] in wanted]
     else:
         cases = load_cases(args.case, args.category)
+    if args.night:
+        night_allowed = set(load_toggles()["night"])
+        before = len(cases)
+        cases = [c for c in cases if c["file"].replace(".md", "") in night_allowed]
+        print(f"Night mode: {len(cases)} of {before} case(s) allowed for unattended runs")
     if not cases:
         print("No cases found" + (f" matching {args.case or args.cases or args.category!r}"
                                  if (args.case or args.cases or args.category) else ""))

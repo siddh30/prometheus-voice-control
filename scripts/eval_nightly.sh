@@ -17,8 +17,10 @@ echo "=== Nightly Eval Run: $TIMESTAMP ==="
 echo "Repo: $REPO"
 echo ""
 
-# Run all eval cases
-uv run python scripts/run_evals.py > "evals/results/last_run.log" 2>&1
+# Run eval cases allowed for unattended night runs (per-case toggle in the
+# Spark Hub evals dashboard -> evals/eval-toggles.json). Cases not explicitly
+# allowed are skipped; nothing runs without an explicit opt-in.
+uv run python scripts/run_evals.py --night > "evals/results/last_run.log" 2>&1
 EXIT_CODE=$?
 
 echo "Eval runner exited with code: $EXIT_CODE"
