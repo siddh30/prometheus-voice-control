@@ -33,22 +33,20 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 PROGRESS_FILE = RESULTS_DIR / "run-progress.json"
 
 # Per-case execution toggles, written by the Spark Hub dashboard.
-# Gitignored Spark-local config: {"mac_browser": [case_id...], "night": [case_id...],
-# "cdp_url": "http://127.0.0.1:9222"}. Default: everything off — a case only runs
-# on the Mac's real Chrome when explicitly toggled, and only runs unattended at
-# night when explicitly allowed.
+# Gitignored Spark-local config: {"mac_browser": [case_id...],
+# "cdp_url": "http://127.0.0.1:9222"}. Default: everything off — a case only
+# runs on the Mac's real Chrome when explicitly toggled.
 TOGGLES_FILE = EVALS_DIR / "eval-toggles.json"
 DEFAULT_CDP_URL = "http://127.0.0.1:9222"
 
 
 def load_toggles() -> dict:
     """Read per-case toggles; missing file/keys mean 'everything off'."""
-    data = {"mac_browser": [], "night": [], "cdp_url": DEFAULT_CDP_URL}
+    data = {"mac_browser": [], "cdp_url": DEFAULT_CDP_URL}
     try:
         if TOGGLES_FILE.exists():
             stored = json.loads(TOGGLES_FILE.read_text())
             data["mac_browser"] = [str(c) for c in stored.get("mac_browser", [])]
-            data["night"] = [str(c) for c in stored.get("night", [])]
             if stored.get("cdp_url"):
                 data["cdp_url"] = str(stored["cdp_url"])
     except Exception:
@@ -430,9 +428,6 @@ async def main() -> None:
     parser.add_argument("--category", help="Run only cases with this category")
     parser.add_argument("--iterations", type=int, default=1,
                         help="Run the selection N times; each iteration is one run per case")
-    parser.add_argument("--night", action="store_true",
-                        help="Run only cases explicitly allowed for unattended night runs "
-                             "(see eval-toggles.json; cases not toggled on are skipped)")
     parser.add_argument("--list", action="store_true", help="List available cases")
     args = parser.parse_args()
 
@@ -442,11 +437,6 @@ async def main() -> None:
         cases = [c for c in load_cases() if c["file"].split("-")[0] in wanted]
     else:
         cases = load_cases(args.case, args.category)
-    if args.night:
-        night_allowed = set(load_toggles()["night"])
-        before = len(cases)
-        cases = [c for c in cases if c["file"].replace(".md", "") in night_allowed]
-        print(f"Night mode: {len(cases)} of {before} case(s) allowed for unattended runs")
     if not cases:
         print("No cases found" + (f" matching {args.case or args.cases or args.category!r}"
                                  if (args.case or args.cases or args.category) else ""))
